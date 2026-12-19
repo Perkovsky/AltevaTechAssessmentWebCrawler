@@ -15,6 +15,18 @@ public enum FetchOutcome
 
 public sealed record FetchResult(FetchOutcome Outcome, Uri FinalUrl, int? StatusCode, string? ContentType, string? Html, string? Error);
 
+/// <summary>Whether robots.txt lets the crawler fetch a URL, and if not, why (shown as the page's error).</summary>
+public sealed record RobotsDecision(bool Allowed, string? Reason)
+{
+    public static RobotsDecision Allow { get; } = new(true, null);
+}
+
+/// <summary>Applies the target site's robots.txt (fetched once per job and origin).</summary>
+public interface IRobotsPolicy
+{
+    Task<RobotsDecision> CheckAsync(Uri url, Guid jobId, CancellationToken cancellationToken);
+}
+
 /// <summary>Fetches a page's server HTML over HTTP. Transient HTTP failures are retried inside the implementation.</summary>
 public interface IPageFetcher
 {

@@ -7,7 +7,7 @@ Submit a URL, crawl it asynchronously, and explore the result as a tree of pages
 | **Backend** | .NET 10 (LTS) · ASP.NET Core Minimal APIs · EF Core 10 + Npgsql · RabbitMQ.Client 7 · Polly (via `Microsoft.Extensions.Http.Resilience`) · AngleSharp · Playwright (headless Chromium) · OpenTelemetry |
 | **Infrastructure** | PostgreSQL 18 · RabbitMQ 4.2 (quorum queues) · Docker Compose · Aspire Dashboard (OTLP) |
 | **Frontend** | React 19 · Vite 8 · TypeScript (strict) · React Router · TanStack Query · zod · Vitest |
-| **Quality** | 161 unit tests + 17 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML, SPA, redirect, encoding and depth-race fixtures) · 58 frontend tests · Playwright end-to-end tests against the full stack · GitHub Actions |
+| **Quality** | 191 unit tests + 18 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML, SPA, redirect, encoding, robots.txt and depth-race fixtures) · 58 frontend tests · Playwright end-to-end tests against the full stack · GitHub Actions |
 
 > **Why .NET 10 instead of .NET 8:** the assignment names .NET 8. Support for .NET 8 ended on 10 Nov 2026, so a production service started today should use the current LTS, .NET 10. Nothing in the code depends on .NET 10–only features in a way that matters for the design: the C# features used are cosmetic, and `Guid.CreateVersion7` and `Base64Url` exist since .NET 9.
 
@@ -269,6 +269,12 @@ On `SIGTERM` the consumer cancels its subscription, so no new deliveries arrive.
   * A known page reached by a shorter path gets the lower depth and the new parent. If it was already processed, its stored internal links are expanded again, transitively.
   * The integration test `Pages_keep_their_shortest_depth_even_when_a_longer_path_finds_them_first` reproduces the race with a deliberately slow page.
 * **Max pages:** 200 by default, 1–1000 allowed. This counts *scheduled* pages and is enforced atomically.
+* **robots.txt** (RFC 9309, minimal) is checked by the Worker before a page is fetched or handed to the Renderer, so it covers both.
+  * The Worker fetches `/robots.txt` once per job and origin and caches the parsed rules in memory (`Crawl:Robots`, on by default).
+  * The group for the crawler's product token (`CrawlerBot`) applies, else `*`. The longest matching `Allow`/`Disallow` pattern wins, `Allow` wins ties, and `*` and `$` work as wildcards.
+  * What a fetch result means: a `4xx` means no rules. A `5xx` or an unreachable file means everything is disallowed, as the RFC requires, because the rules are unknown.
+  * A disallowed page is recorded as `Skipped` with the deciding rule, e.g. `Disallowed by robots.txt (Disallow: /private/)`. A disallowed start URL fails the job with that reason.
+  * The links *to* a disallowed page still count in their page's Domain Link Ratio: robots.txt limits fetching, not what a page links to.
 * **Character encoding** is detected the way browsers do it: a byte order mark, then the `Content-Type` charset, then `<meta charset>` (or `http-equiv`) in the first 1024 bytes, then UTF-8. `iso-8859-1` and `us-ascii` are decoded as `windows-1252`, as the WHATWG Encoding Standard requires.
 * **HTML only:** responses whose `Content-Type` is not `text/html` or `application/xhtml+xml` are recorded as `Skipped`. Links with obvious binary extensions (`.pdf`, `.png`, `.zip`, …) are not scheduled, to save the page budget, but they still count as outgoing links.
 * **Domain Link Ratio** = internal ÷ total, where *total* is the number of **distinct** valid http(s) links on the page, **excluding links to the page itself** (e.g. `#section`). A page with no links has ratio 0.
@@ -332,7 +338,7 @@ It also shows the extensibility of the design: a new way of fetching pages was a
 ### What I cut, and why
 
 * **SSE/SignalR progress:** polling (1.5 s, stopped automatically at a terminal state) is cheap because the job read is a primary-key lookup. Push adds infrastructure without changing the design.
-* **robots.txt and crawl-delay:** a real crawler must honour them. Politeness is currently limited to per-host connection caps and the per-host circuit breaker.
+* **`Crawl-delay` and shared rate limiting:** robots.txt `Allow`/`Disallow` rules are honoured, but `Crawl-delay` is not. Politeness is otherwise limited to per-host connection caps and the per-host circuit breaker, which are per worker process.
 * **Authentication and multi-tenancy:** out of scope for the exercise. The API has a per-IP rate limit on job creation.
 * **A DLQ replay endpoint or tool:** the management UI's *Move messages* is enough for now, since replays are idempotent.
 * **Data retention:** old jobs are kept forever. Outbox rows are cleaned up after 1 day.
@@ -341,6 +347,7 @@ It also shows the extensibility of the design: a new way of fetching pages was a
 
 * The starting domain is an exact host match, so subdomains and `www` variants count as external, unless the start URL itself redirects to them. The spec defines it this way, but a "registrable domain" option would be more useful.
 * Redirects are followed by the HTTP client, so a page that redirects off-domain is still downloaded once before it is skipped.
+* robots.txt is checked for the URL being crawled, not for the target of a redirect within the site. `Crawl-delay` is ignored.
 * Re-expanding a page reached by a shorter path uses its stored edges, which are capped at 2,000 per page.
 * JavaScript rendering is heuristic. App-shell detection can miss unusual setups (use `Always`), and the settle wait can stop before a very slow app has rendered. Links that only appear after user interaction (clicks, infinite scroll) are not discovered.
 * In `Auto`, the first page of a client-rendered site is fetched twice (plain, then in the browser). Its plain fetch is not stored.
@@ -355,7 +362,7 @@ It also shows the extensibility of the design: a new way of fetching pages was a
 
 1. Browser hardening for untrusted content at scale: run the Renderer in its own network segment with an egress-only firewall as defence in depth behind the proxy, use seccomp/AppArmor profiles, and keep Chromium updated through Dependabot on the Playwright package.
 2. Render many URLs of one client-side app in a single warm tab (client-side navigation instead of a fresh page load), which saves the per-page runtime boot. It needs router-specific handling and weakens per-page isolation.
-3. robots.txt and per-host rate limiting **shared across workers**, e.g. a token bucket in PostgreSQL or Redis.
+3. `Crawl-delay` and per-host rate limiting **shared across workers**, e.g. a token bucket in PostgreSQL or Redis. The robots.txt cache could also move to a shared store, so that each worker does not fetch it once per job.
 4. SSE progress streaming backed by PostgreSQL `LISTEN/NOTIFY`.
 5. A DLQ admin endpoint (list, inspect, replay) and alerts on DLQ depth and retry rate.
 6. A registrable-domain scope option (public-suffix list) and `<link rel="canonical">` handling.

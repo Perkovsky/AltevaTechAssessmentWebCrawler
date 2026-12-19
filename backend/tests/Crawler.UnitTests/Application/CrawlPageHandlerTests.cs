@@ -15,6 +15,7 @@ public sealed class CrawlPageHandlerTests
     private const string Root = "https://example.com/";
     private readonly FakeStore store = new();
     private readonly FakeFetcher fetcher = new();
+    private readonly FakeRobots robots = new();
 
     private CrawlPageHandler CreateHandler(bool renderingEnabled = true)
     {
@@ -22,6 +23,7 @@ public sealed class CrawlPageHandlerTests
         return new CrawlPageHandler(
             store,
             fetcher,
+            robots,
             new PageOutcomeBuilder(new AngleSharpLinkExtractor()),
             Options.Create(new RenderingOptions { Enabled = renderingEnabled }),
             new CrawlerMetrics(meterFactory),
@@ -224,6 +226,35 @@ public sealed class CrawlPageHandlerTests
         Assert.Equal(1, Assert.Single(store.Outcomes).InternalLinks);
     }
 
+    [Fact]
+    public async Task A_page_disallowed_by_robots_txt_is_skipped_without_fetching_or_rendering()
+    {
+        var item = store.Add(Root + "private/x", depth: 1, maxDepth: 2, jobStatus: JobStatus.Running, renderMode: RenderMode.Always);
+        robots.Decision = new RobotsDecision(false, "Disallowed by robots.txt (Disallow: /private/).");
+
+        await CreateHandler().HandleAsync(Message(item), CancellationToken.None);
+
+        var outcome = Assert.Single(store.Outcomes);
+        Assert.Equal(PageStatus.Skipped, outcome.Status);
+        Assert.Equal("Disallowed by robots.txt (Disallow: /private/).", outcome.Error);
+        Assert.Null(outcome.JobFailureReason);
+        Assert.Equal(0, fetcher.Calls);
+        Assert.Empty(store.RenderRequests);
+    }
+
+    [Fact]
+    public async Task A_start_url_disallowed_by_robots_txt_fails_the_job()
+    {
+        var item = store.Add(Root, depth: 0, maxDepth: 2);
+        robots.Decision = new RobotsDecision(false, "Disallowed by robots.txt (Disallow: /).");
+
+        await CreateHandler().HandleAsync(Message(item), CancellationToken.None);
+
+        var outcome = Assert.Single(store.Outcomes);
+        Assert.Equal(PageStatus.Skipped, outcome.Status);
+        Assert.Equal("The start URL may not be crawled: Disallowed by robots.txt (Disallow: /).", outcome.JobFailureReason);
+    }
+
     [Theory]
     [InlineData("https://example.com/docs", "https://example.com/docs/", "https://example.com/docs/")]
     [InlineData("https://example.com/docs/", "https://example.com/docs/#intro", null)] // same normalized URL
@@ -346,6 +377,13 @@ public sealed class CrawlPageHandlerTests
             Calls++;
             return Task.FromResult(Result ?? new FetchResult(FetchOutcome.Html, url, 200, "text/html", Html, null));
         }
+    }
+
+    private sealed class FakeRobots : IRobotsPolicy
+    {
+        public RobotsDecision Decision { get; set; } = RobotsDecision.Allow;
+
+        public Task<RobotsDecision> CheckAsync(Uri url, Guid jobId, CancellationToken cancellationToken) => Task.FromResult(Decision);
     }
 
     private sealed class FetcherBackedRenderer(FakeFetcher fetcher) : IPageRenderer

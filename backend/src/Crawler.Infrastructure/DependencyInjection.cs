@@ -97,14 +97,27 @@ public static class DependencyInjection
         services.AddCrawlerHtmlParsing(configuration);
         services.AddSingleton<SafeSocketsHttpHandlerFactory>();
 
-        services.AddHttpClient<IPageFetcher, HttpPageFetcher>((sp, client) =>
-            {
-                var settings = sp.GetRequiredService<IOptions<HttpFetcherOptions>>().Value;
-                client.DefaultRequestHeaders.UserAgent.ParseAdd(settings.UserAgent);
-                client.Timeout = Timeout.InfiniteTimeSpan; // the resilience pipeline owns timeouts
-            })
+        services.AddOptions<RobotsTxtOptions>().Bind(configuration.GetSection(RobotsTxtOptions.SectionName));
+        services.AddMemoryCache();
+        ConfigureFetchClient(services.AddHttpClient<IRobotsPolicy, RobotsTxtPolicy>(ConfigureFetchClientDefaults), "robots-fetch");
+        ConfigureFetchClient(services.AddHttpClient<IPageFetcher, HttpPageFetcher>(ConfigureFetchClientDefaults), "page-fetch");
+
+        return services;
+    }
+
+    private static void ConfigureFetchClientDefaults(IServiceProvider sp, HttpClient client)
+    {
+        var settings = sp.GetRequiredService<IOptions<HttpFetcherOptions>>().Value;
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(settings.UserAgent);
+        client.Timeout = Timeout.InfiniteTimeSpan; // the resilience pipeline owns timeouts
+    }
+
+    // Both clients reach untrusted sites: the same SSRF-safe handler, timeouts, retries and per-host circuit breaker.
+    private static void ConfigureFetchClient(IHttpClientBuilder builder, string pipelineName)
+    {
+        builder
             .ConfigurePrimaryHttpMessageHandler(sp => sp.GetRequiredService<SafeSocketsHttpHandlerFactory>().Create())
-            .AddResilienceHandler("page-fetch", static (pipeline, context) =>
+            .AddResilienceHandler(pipelineName, static (pipeline, context) =>
             {
                 var settings = context.ServiceProvider.GetRequiredService<IOptions<HttpFetcherOptions>>().Value;
                 pipeline
@@ -132,7 +145,5 @@ public static class DependencyInjection
             })
             // One pipeline (and circuit breaker) per target host, so one bad site does not trip the others.
             .SelectPipelineByAuthority();
-
-        return services;
     }
 }

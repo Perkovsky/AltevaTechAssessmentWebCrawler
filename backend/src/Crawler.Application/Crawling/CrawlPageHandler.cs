@@ -11,10 +11,15 @@ namespace Crawler.Application.Crawling;
 /// In <see cref="RenderMode.Auto"/> a page whose server HTML is a client-side app shell is not recorded but handed
 /// to the Renderer (and the job remembers it, so its next pages go straight to the browser).
 /// Safe under at-least-once delivery: duplicates are detected before fetching and again atomically on write.
+/// <para>
+/// robots.txt is checked here, before the page is fetched or handed to the Renderer, so it covers both paths.
+/// A disallowed page is recorded as Skipped with the deciding rule; a disallowed start URL fails the job.
+/// </para>
 /// </summary>
 public sealed class CrawlPageHandler(
     ICrawlPageStore store,
     IPageFetcher fetcher,
+    IRobotsPolicy robots,
     PageOutcomeBuilder outcomeBuilder,
     IOptions<RenderingOptions> rendering,
     CrawlerMetrics metrics,
@@ -44,6 +49,18 @@ public sealed class CrawlPageHandler(
             await store.MarkJobRunningAsync(item.JobId, cancellationToken);
         }
 
+        var pageUrl = new Uri(item.Url);
+        var robotsDecision = await robots.CheckAsync(pageUrl, item.JobId, cancellationToken);
+        if (!robotsDecision.Allowed)
+        {
+            var reason = robotsDecision.Reason ?? "Disallowed by robots.txt.";
+            var disallowed = PageOutcome.Failure(item, PageStatus.Skipped, null, null, reason,
+                item.Depth == 0 ? $"The start URL may not be crawled: {reason}" : null);
+            var skippedCompletion = await store.CompletePageAsync(disallowed, cancellationToken);
+            PageWorkGuard.LogCompletion(logger, metrics, item, disallowed, skippedCompletion);
+            return skippedCompletion;
+        }
+
         var renderingEnabled = rendering.Value.Enabled;
         if (renderingEnabled && (item.RenderMode == RenderMode.Always || (item.RenderMode == RenderMode.Auto && item.JsRenderingDetected)))
         {
@@ -52,7 +69,6 @@ public sealed class CrawlPageHandler(
                 : "job's site was detected as client-side rendered", cancellationToken);
         }
 
-        var pageUrl = new Uri(item.Url);
         var fetch = await fetcher.FetchAsync(pageUrl, cancellationToken);
         var built = outcomeBuilder.Build(item, pageUrl, fetch, FetchMode.Static);
 

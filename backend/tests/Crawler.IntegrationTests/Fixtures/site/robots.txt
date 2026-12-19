@@ -1,0 +1,7 @@
+# Fixture rules for the robots.txt integration test; nothing else on the fixture site is affected.
+User-agent: *
+Disallow: /robots-test/private/
+Allow: /robots-test/private/public.html
+
+User-agent: SomeOtherBot
+Disallow: /
