@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { JOB_ID, makeJob, makeTree } from '../../test/fixtures'
 import { jsonResponse, problemResponse, renderRoutes } from '../../test/utils'
@@ -62,6 +62,39 @@ describe('JobDetailsPage', () => {
       'Client-side rendered site detected — pages are rendered in a headless browser.',
     )
     expect(screen.getByText('JS rendering').nextElementSibling).toHaveTextContent('Auto · in use')
+  })
+
+  it('explains missing links when a JavaScript site was not rendered (no Renderer)', async () => {
+    mockApi((url) => {
+      if (url.endsWith('/tree')) {
+        return jsonResponse({ jobId: JOB_ID, status: 'Completed', root: makeTree() })
+      }
+      if (url.endsWith('/api/capabilities')) return jsonResponse({ jsRendering: false })
+      return jsonResponse(makeJob({ renderMode: 'Never', jsRenderingDetected: true }))
+    })
+    renderRoutes(routes, `/jobs/${JOB_ID}`)
+
+    const hint = await screen.findByRole('note')
+    expect(hint).toHaveTextContent('This site builds its pages with JavaScript.')
+    expect(
+      await within(hint).findByText(
+        'docker compose -f docker-compose.yml -f compose.rendering.yaml up -d',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('JS rendering').nextElementSibling).toHaveTextContent(/^Never$/)
+  })
+
+  it('suggests Auto when the server can render but the job was run with Never', async () => {
+    mockApi((url) => {
+      if (url.endsWith('/tree')) {
+        return jsonResponse({ jobId: JOB_ID, status: 'Completed', root: makeTree() })
+      }
+      if (url.endsWith('/api/capabilities')) return jsonResponse({ jsRendering: true })
+      return jsonResponse(makeJob({ renderMode: 'Never', jsRenderingDetected: true }))
+    })
+    renderRoutes(routes, `/jobs/${JOB_ID}`)
+
+    expect(await screen.findByText(/set to Auto/)).toBeInTheDocument()
   })
 
   it('shows the host the start URL redirected to', async () => {

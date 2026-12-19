@@ -496,7 +496,8 @@ internal sealed class CrawlPageStore(
                     WHEN @job_failure IS NOT NULL OR pages_processed + 1 >= pages_total + @scheduled THEN @now
                     ELSE completed_at END,
                 failure_reason = COALESCE(left(@job_failure, 2000), failure_reason),
-                canonical_host = COALESCE(canonical_host, @canonical_host)
+                canonical_host = COALESCE(canonical_host, @canonical_host),
+                js_rendering_detected = js_rendering_detected OR @client_rendered
             WHERE id = @job_id
             RETURNING status
             """, connection, transaction);
@@ -505,6 +506,7 @@ internal sealed class CrawlPageStore(
         command.Parameters.AddWithValue("now", now);
         command.Parameters.Add(new NpgsqlParameter<string?>("job_failure", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = outcome.JobFailureReason });
         command.Parameters.Add(new NpgsqlParameter<string?>("canonical_host", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = outcome.CanonicalHost });
+        command.Parameters.AddWithValue("client_rendered", outcome.ClientRendered);
         command.Parameters.AddWithValue("job_id", outcome.JobId);
 
         var status = (string?)await command.ExecuteScalarAsync(cancellationToken);

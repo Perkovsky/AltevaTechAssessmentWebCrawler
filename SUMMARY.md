@@ -32,9 +32,9 @@ Every requirement of the assignment is implemented, including both optional item
 
   Each screen has loading and error states.
 * **Quality.**
-  * 198 unit tests, including URL normalization and the ratio.
+  * 199 unit tests, including URL normalization and the ratio.
   * 19 integration tests against real PostgreSQL and RabbitMQ (Testcontainers) on local HTML fixtures.
-  * 59 frontend tests.
+  * 61 frontend tests.
   * Playwright end-to-end tests against the running stack.
   * Structured JSON logs with `JobId`/`CorrelationId`, OpenTelemetry traces and metrics, and `/health/live` and `/health/ready` on every service.
   * CI is green.

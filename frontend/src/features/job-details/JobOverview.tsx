@@ -4,6 +4,7 @@ import { ExternalLink } from '../../components/ExternalLink'
 import { RelativeTime } from '../../components/RelativeTime'
 import { StatusBadge } from '../../components/StatusBadge'
 import { formatDurationBetween } from '../../lib/format'
+import { ClientRenderingHint } from './ClientRenderingHint'
 
 function durationText(job: Job): string | null {
   if (job.status === 'Pending') return 'Waiting for a worker…'
@@ -14,6 +15,8 @@ function durationText(job: Job): string | null {
 
 export function JobOverview({ job }: { job: Job }) {
   const duration = durationText(job)
+  // In Never mode the flag means "needs JavaScript, but was not rendered".
+  const rendered = job.jsRenderingDetected && job.renderMode !== 'Never'
   return (
     <>
       <dl className="details-grid">
@@ -63,7 +66,7 @@ export function JobOverview({ job }: { job: Job }) {
           <dt>JS rendering</dt>
           <dd>
             {job.renderMode}
-            {job.jsRenderingDetected && <span className="muted"> · in use</span>}
+            {rendered && <span className="muted"> · in use</span>}
           </dd>
         </div>
         <div>
@@ -85,7 +88,8 @@ export function JobOverview({ job }: { job: Job }) {
           </dd>
         </div>
       </dl>
-      {job.jsRenderingDetected && (
+      {job.jsRenderingDetected && !rendered && <ClientRenderingHint />}
+      {rendered && (
         <p className="note" role="note">
           <span aria-hidden="true">ⓘ</span>
           <span>

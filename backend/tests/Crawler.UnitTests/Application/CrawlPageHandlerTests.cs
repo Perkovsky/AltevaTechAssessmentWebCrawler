@@ -94,7 +94,20 @@ public sealed class CrawlPageHandlerTests
         await CreateHandler(renderingEnabled).HandleAsync(Message(item), CancellationToken.None);
 
         Assert.Empty(store.RenderRequests);
-        Assert.Empty(Assert.Single(store.Outcomes).Links);
+        var outcome = Assert.Single(store.Outcomes);
+        Assert.Empty(outcome.Links);
+        Assert.True(outcome.ClientRendered); // so the UI can explain the missing links
+    }
+
+    [Fact]
+    public async Task A_plain_page_is_not_flagged_as_client_rendered()
+    {
+        var item = store.Add(Root, depth: 0, maxDepth: 2, renderMode: RenderMode.Never);
+        fetcher.Html = """<html><body><a href="/a">A</a></body></html>""";
+
+        await CreateHandler(renderingEnabled: false).HandleAsync(Message(item), CancellationToken.None);
+
+        Assert.False(Assert.Single(store.Outcomes).ClientRendered);
     }
 
     [Fact]

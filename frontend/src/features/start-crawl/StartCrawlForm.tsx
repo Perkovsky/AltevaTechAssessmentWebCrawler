@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
 import { getErrorMessage, isApiError } from '../../api/errors'
 import type { StartCrawlRequest } from '../../api/jobs'
 import { FormField } from './FormField'
+import { RENDERER_COMPOSE_COMMAND } from '../../lib/rendering'
 import { RenderModeField } from './RenderModeField'
 import {
   CRAWL_LIMITS,
@@ -180,7 +181,8 @@ export function StartCrawlForm({
             <span className="field__label">JavaScript rendering</span>
             <p className="field__hint" role="note">
               Not available on this server: the Renderer service is not running. Pages are crawled
-              as plain HTML, so links that only JavaScript creates are not found.
+              as plain HTML, so links that only JavaScript creates are not found. To enable it,
+              start the stack with: <code className="break">{RENDERER_COMPOSE_COMMAND}</code>
             </p>
           </div>
         )}

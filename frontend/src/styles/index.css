@@ -534,6 +534,10 @@ main:focus {
   color: var(--text);
 }
 
+.hint p + p {
+  margin-top: var(--space-2);
+}
+
 .alert--warning {
   background: var(--warning-bg);
   border-color: var(--warning);

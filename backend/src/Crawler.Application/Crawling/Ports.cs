@@ -75,6 +75,10 @@ public sealed record PageWorkItem(
 /// The normalized URL the page redirected to within the job's domain, when different from the page's URL. The page is
 /// then recorded under that URL, or skipped if the job already has a page for it (no URL is processed twice).
 /// </param>
+/// <param name="ClientRendered">
+/// The plain HTML looks like a client-side-rendered app shell but the page was not rendered (rendering is off for the
+/// job or the server). Remembered on the job so the UI can explain why links are missing.
+/// </param>
 public sealed record PageOutcome(
     Guid JobId,
     long PageId,
@@ -90,7 +94,8 @@ public sealed record PageOutcome(
     string? JobFailureReason,
     FetchMode FetchMode = FetchMode.Static,
     string? CanonicalHost = null,
-    string? FinalUrl = null)
+    string? FinalUrl = null,
+    bool ClientRendered = false)
 {
     public static PageOutcome Failure(
         PageWorkItem item, PageStatus status, int? httpStatus, string? contentType, string error, string? jobFailureReason, FetchMode fetchMode = FetchMode.Static) =>

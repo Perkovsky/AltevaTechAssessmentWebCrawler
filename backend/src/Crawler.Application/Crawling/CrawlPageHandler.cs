@@ -72,14 +72,23 @@ public sealed class CrawlPageHandler(
         var fetch = await fetcher.FetchAsync(pageUrl, cancellationToken);
         var built = outcomeBuilder.Build(item, pageUrl, fetch, FetchMode.Static);
 
-        if (renderingEnabled && item.RenderMode == RenderMode.Auto && built.ClientRenderingSignal is { } signal
-            && built.Outcome.InternalLinks <= rendering.Value.AutoMaxInternalLinks)
+        var looksClientRendered = built.ClientRenderingSignal is not null
+            && built.Outcome.InternalLinks <= rendering.Value.AutoMaxInternalLinks;
+        if (looksClientRendered && renderingEnabled && item.RenderMode == RenderMode.Auto)
         {
-            return await RequestRenderingAsync(item, markJob: true, reason: signal, cancellationToken);
+            return await RequestRenderingAsync(item, markJob: true, reason: built.ClientRenderingSignal!, cancellationToken);
         }
 
-        var completion = await store.CompletePageAsync(built.Outcome, cancellationToken);
-        PageWorkGuard.LogCompletion(logger, metrics, item, built.Outcome, completion);
+        // Not rendered (Never, or no renderer): keep the plain result, but remember the site needs JavaScript so the
+        // UI can say why its links are missing instead of showing an unexplained empty tree.
+        var outcome = looksClientRendered ? built.Outcome with { ClientRendered = true } : built.Outcome;
+        if (looksClientRendered)
+        {
+            logger.LogInformation("Page {Url} looks client-side rendered ({Signal}) but is not rendered", item.Url, built.ClientRenderingSignal);
+        }
+
+        var completion = await store.CompletePageAsync(outcome, cancellationToken);
+        PageWorkGuard.LogCompletion(logger, metrics, item, outcome, completion);
         return completion;
     }
 

@@ -7,7 +7,7 @@ Submit a URL, crawl it asynchronously, and explore the result as a tree of pages
 | **Backend** | .NET 10 (LTS) · ASP.NET Core Minimal APIs · EF Core 10 + Npgsql · RabbitMQ.Client 7 · Polly (via `Microsoft.Extensions.Http.Resilience`) · AngleSharp · Playwright (headless Chromium) · OpenTelemetry |
 | **Infrastructure** | PostgreSQL 18 · RabbitMQ 4.2 (quorum queues) · Docker Compose · Aspire Dashboard (OTLP) |
 | **Frontend** | React 19 · Vite 8 · TypeScript (strict) · React Router · TanStack Query · zod · Vitest |
-| **Quality** | 198 unit tests + 19 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML, SPA, redirect, encoding, robots.txt and depth-race fixtures) · 59 frontend tests · Playwright end-to-end tests against the full stack · GitHub Actions |
+| **Quality** | 199 unit tests + 19 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML, SPA, redirect, encoding, robots.txt and depth-race fixtures) · 61 frontend tests · Playwright end-to-end tests against the full stack · GitHub Actions |
 
 > **Why .NET 10 instead of .NET 8:** the assignment names .NET 8. Support for .NET 8 ended on 10 Nov 2026, so a production service started today should use the current LTS, .NET 10. Nothing in the code depends on .NET 10–only features in a way that matters for the design: the C# features used are cosmetic, and `Guid.CreateVersion7` and `Base64Url` exist since .NET 9.
 
@@ -21,13 +21,17 @@ Requirements: Docker (Compose v2). Everything else runs in containers.
 docker compose up --build
 ```
 
-This starts the core stack: it crawls server-rendered HTML. **JavaScript rendering** (the Renderer service with headless Chromium) is in a second compose file. Its image is the slowest to build and the browser needs up to 3 GB of RAM:
+This starts the core stack: it crawls server-rendered HTML.
+
+> **Sites built with React, Angular, Vue or Blazor need the Renderer.** Their HTML has almost no links until JavaScript runs, so the core stack finds only the start page. Job Details says so when it happens.
+
+**JavaScript rendering** (the Renderer service with headless Chromium) is in a second compose file. Its image is the slowest to build and the browser needs up to 3 GB of RAM:
 
 ```bash
 docker compose -f docker-compose.yml -f compose.rendering.yaml up --build
 ```
 
-Without the Renderer, a job asked for `Auto` (or nothing) is stored and shown as `Never`, `Always` is rejected with a validation error, and the Start Crawl form replaces the rendering options with a note. The UI learns this from `GET /api/capabilities`.
+Without the Renderer, a job asked for `Auto` (or nothing) is stored and shown as `Never`, and `Always` is rejected with a validation error. The Start Crawl form replaces the rendering options with a note and the command above. When a crawled site turns out to be client-side rendered, Job Details explains why its links are missing and how to crawl it with rendering. The UI learns what the server can do from `GET /api/capabilities`.
 
 | What | URL |
 |---|---|

@@ -49,7 +49,7 @@ public sealed class JsRenderingTests(CrawlerSystemFixture system)
     }
 
     [Fact]
-    public async Task Never_mode_records_the_app_shell_as_it_is()
+    public async Task Never_mode_records_the_app_shell_as_it_is_and_flags_the_site_as_client_rendered()
     {
         using var client = system.CreateApiClient();
 
@@ -57,7 +57,8 @@ public sealed class JsRenderingTests(CrawlerSystemFixture system)
         var job = await CrawlerSystemFixture.WaitForTerminalAsync(client, jobId);
 
         Assert.Equal(JobStatus.Completed, job.Status);
-        Assert.False(job.JsRenderingDetected);
+        Assert.Equal(RenderMode.Never, job.RenderMode);
+        Assert.True(job.JsRenderingDetected); // not rendered, but the UI can say why the links are missing
         var tree = await client.GetFromJsonAsync<JobTreeDto>($"/api/jobs/{jobId}/tree", Json, TestContext.Current.CancellationToken);
         Assert.Equal(FetchMode.Static, tree!.Root!.FetchMode);
         Assert.Equal(0, tree.Root.TotalLinks);

@@ -43,7 +43,10 @@ public sealed class CrawlJob
     /// <summary>Host the start URL redirected to, when different from <see cref="RootHost"/>; also internal.</summary>
     public string? CanonicalHost { get; private set; }
 
-    /// <summary>Set (in Auto mode) once a page was found to be client-side rendered; later pages skip the plain fetch.</summary>
+    /// <summary>
+    /// Set once a page was found to be client-side rendered. In Auto mode later pages then skip the plain fetch; in
+    /// Never mode it only records that links built by JavaScript were not seen.
+    /// </summary>
     public bool JsRenderingDetected { get; private set; }
 
     public static CrawlJob Create(Guid id, Uri normalizedRootUrl, int maxDepth, int maxPages, RenderMode renderMode, DateTimeOffset now)
