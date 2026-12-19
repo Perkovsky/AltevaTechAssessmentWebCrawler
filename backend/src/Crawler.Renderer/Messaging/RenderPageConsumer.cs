@@ -29,6 +29,6 @@ internal sealed class RenderPageConsumer(
     // Fail fast (and visibly) if Chromium is not installed, instead of dead-lettering every message.
     protected override Task BeforeConsumingAsync(CancellationToken cancellationToken) => browserPool.WarmUpAsync(cancellationToken);
 
-    protected override Task HandleAsync(IServiceProvider services, CrawlPageMessage message, CancellationToken cancellationToken) =>
-        services.GetRequiredService<RenderPageHandler>().HandleAsync(message, cancellationToken);
+    protected override Task HandleAsync(IServiceProvider services, CrawlPageMessage message, DeliveryAttempt attempt, CancellationToken cancellationToken) =>
+        services.GetRequiredService<RenderPageHandler>().HandleAsync(message, attempt, cancellationToken);
 }

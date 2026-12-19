@@ -1,16 +1,32 @@
+# Minor and patch updates only, grouped per ecosystem. Major versions are upgraded deliberately,
+# with their release notes read: they are not something to merge from a bot PR.
 version: 2
 updates:
   - package-ecosystem: nuget
     directory: /backend
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups: { nuget: { patterns: ["*"] } }
   - package-ecosystem: npm
     directory: /frontend
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups: { npm: { patterns: ["*"] } }
   - package-ecosystem: docker
     directories: [/backend, /frontend]
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups: { docker: { patterns: ["*"] } }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups: { actions: { patterns: ["*"] } }

@@ -31,6 +31,22 @@ export function JobOverview({ job }: { job: Job }) {
           </dd>
         </div>
         <div>
+          <dt>Starting domain</dt>
+          <dd className="break">
+            {job.rootHost}
+            {job.canonicalHost && (
+              <>
+                {' → '}
+                {job.canonicalHost}
+                <span className="muted">
+                  {' '}
+                  · the start URL redirected here; both count as internal
+                </span>
+              </>
+            )}
+          </dd>
+        </div>
+        <div>
           <dt>Job ID</dt>
           <dd className="inline-actions">
             <code className="break">{job.jobId}</code>

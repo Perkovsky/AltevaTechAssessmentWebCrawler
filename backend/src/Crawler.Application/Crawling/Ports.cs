@@ -131,6 +131,35 @@ public interface ICrawlPageStore
     Task<int> FailStalledJobsAsync(TimeSpan stallTimeout, CancellationToken cancellationToken);
 }
 
+/// <summary>Which delivery of a message this is. The last one must record a result rather than ask for a retry.</summary>
+public readonly record struct DeliveryAttempt(int Number, bool IsLast)
+{
+    /// <summary>No retry left (also the default for callers that do not retry).</summary>
+    public static DeliveryAttempt Final => new(1, IsLast: true);
+}
+
+/// <summary>
+/// Thrown when a page failed for a reason that may heal (timeout, connection reset, HTTP 5xx/429) and the message has
+/// retries left: it is redelivered through the delayed retry tiers instead of recording the page as Failed.
+/// Nothing has been written when it is thrown.
+/// </summary>
+public sealed class TransientPageFailureException : Exception
+{
+    public TransientPageFailureException()
+    {
+    }
+
+    public TransientPageFailureException(string message)
+        : base(message)
+    {
+    }
+
+    public TransientPageFailureException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
 /// <summary>Thrown for messages that can never succeed (malformed, referencing missing data). Routed to the DLQ.</summary>
 public sealed class PoisonMessageException : Exception
 {

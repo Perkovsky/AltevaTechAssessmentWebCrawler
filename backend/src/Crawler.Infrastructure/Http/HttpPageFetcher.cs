@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using Crawler.Application.Crawling;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -75,24 +74,7 @@ internal sealed partial class HttpPageFetcher(HttpClient httpClient, IOptions<Ht
             memory.Write(buffer, 0, read);
         }
 
-        return ResolveEncoding(contentType?.CharSet).GetString(memory.GetBuffer(), 0, (int)memory.Length);
-    }
-
-    private static Encoding ResolveEncoding(string? charset)
-    {
-        if (!string.IsNullOrWhiteSpace(charset))
-        {
-            try
-            {
-                return Encoding.GetEncoding(charset.Trim('"', '\''));
-            }
-            catch (ArgumentException)
-            {
-                // Unknown charset: fall back to UTF-8, the overwhelmingly common web encoding.
-            }
-        }
-
-        return Encoding.UTF8;
+        return HtmlEncodingSniffer.Decode(memory.GetBuffer().AsSpan(0, (int)memory.Length), contentType?.CharSet);
     }
 
     private static BlockedDestinationException? FindBlocked(Exception exception)

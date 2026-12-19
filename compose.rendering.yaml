@@ -1,0 +1,43 @@
+# JavaScript rendering: adds the Renderer service (headless Chromium) and turns rendering on in the API and Worker.
+# Use it on top of the main file:
+#
+#   docker compose -f docker-compose.yml -f compose.rendering.yaml up --build
+#   docker compose -f docker-compose.yml -f compose.rendering.yaml up --build --scale worker=3 --scale renderer=2
+#
+# RENDERER_CPUS (default 4) sets the CPU limit and, with it, the number of pages rendered at once (see .env.example).
+
+x-rendering-on: &rendering-on
+  Crawl__Rendering__Enabled: "true"
+
+services:
+  api:
+    environment: *rendering-on
+
+  worker:
+    environment: *rendering-on
+
+  renderer:
+    build: { context: ./backend, target: renderer }
+    image: crawler-renderer:local
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=${POSTGRES_DB:-crawler};Username=${POSTGRES_USER:-crawler};Password=${POSTGRES_PASSWORD:-crawler};Maximum Pool Size=50;GSS Encryption Mode=Disable
+      RabbitMq__ConnectionString: amqp://${RABBITMQ_USER:-crawler}:${RABBITMQ_PASSWORD:-crawler}@rabbitmq:5672/
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire-dashboard:18889
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_SERVICE_NAME: crawler-renderer
+      RabbitMq__ClientName: crawler-renderer
+      # One page per CPU: a CPU-starved page finishes rendering later than the settle heuristics expect.
+      Crawl__Renderer__MaxConcurrentPages: ${RENDERER_CPUS:-4}
+      RabbitMq__ConsumerConcurrency: ${RENDERER_CPUS:-4}
+      RabbitMq__PrefetchCount: ${RENDERER_CPUS:-4}
+    ports: ["8091-8099:8080"] # health endpoints
+    depends_on:
+      migrations: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+    init: true # reaps Chromium's child processes
+    deploy:
+      resources:
+        limits: { cpus: "${RENDERER_CPUS:-4}", memory: 3g } # a browser is expensive; cap it so it cannot starve the rest
+    restart: unless-stopped
+    stop_grace_period: 30s

@@ -50,7 +50,7 @@ public abstract partial class PageMessageConsumer(
     /// <summary>Recorded on the page when a message of this pipeline is dead-lettered.</summary>
     protected abstract FetchMode FetchMode { get; }
 
-    protected abstract Task HandleAsync(IServiceProvider services, CrawlPageMessage message, CancellationToken cancellationToken);
+    protected abstract Task HandleAsync(IServiceProvider services, CrawlPageMessage message, DeliveryAttempt attempt, CancellationToken cancellationToken);
 
     /// <summary>Runs once before consuming starts (e.g. to fail fast when a dependency is missing).</summary>
     protected virtual Task BeforeConsumingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -138,7 +138,8 @@ public abstract partial class PageMessageConsumer(
             activity?.SetTag("crawler.page_id", message.PageId);
 
             await using var services = scopeFactory.CreateAsyncScope();
-            await HandleAsync(services.ServiceProvider, message, processingCts.Token);
+            var attempt = new DeliveryAttempt(retryCount + 1, IsLast: retryCount >= options.Value.RetryDelays.Length);
+            await HandleAsync(services.ServiceProvider, message, attempt, processingCts.Token);
 
             await channel!.BasicAckAsync(delivery.DeliveryTag, multiple: false);
         }

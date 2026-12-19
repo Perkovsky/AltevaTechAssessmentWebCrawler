@@ -24,6 +24,7 @@ internal sealed class CrawlPageConsumer(
 
     protected override FetchMode FetchMode => FetchMode.Static;
 
-    protected override Task HandleAsync(IServiceProvider services, CrawlPageMessage message, CancellationToken cancellationToken) =>
+    // The Worker's HTTP client already retries transient failures (Polly), so every delivery records its result.
+    protected override Task HandleAsync(IServiceProvider services, CrawlPageMessage message, DeliveryAttempt attempt, CancellationToken cancellationToken) =>
         services.GetRequiredService<CrawlPageHandler>().HandleAsync(message, cancellationToken);
 }

@@ -7,7 +7,7 @@ Submit a URL, crawl it asynchronously, and explore the result as a tree of pages
 | **Backend** | .NET 10 (LTS) · ASP.NET Core Minimal APIs · EF Core 10 + Npgsql · RabbitMQ.Client 7 · Polly (via `Microsoft.Extensions.Http.Resilience`) · AngleSharp · Playwright (headless Chromium) · OpenTelemetry |
 | **Infrastructure** | PostgreSQL 18 · RabbitMQ 4.2 (quorum queues) · Docker Compose · Aspire Dashboard (OTLP) |
 | **Frontend** | React 19 · Vite 8 · TypeScript (strict) · React Router · TanStack Query · zod · Vitest |
-| **Quality** | 144 unit tests + 15 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML, SPA, redirect and depth-race fixtures) · 57 frontend tests · GitHub Actions |
+| **Quality** | 161 unit tests + 17 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML, SPA, redirect, encoding and depth-race fixtures) · 58 frontend tests · Playwright end-to-end tests against the full stack · GitHub Actions |
 
 > **Why .NET 10 instead of .NET 8:** the assignment names .NET 8. Support for .NET 8 ended on 10 Nov 2026, so a production service started today should use the current LTS, .NET 10. Nothing in the code depends on .NET 10–only features in a way that matters for the design: the C# features used are cosmetic, and `Guid.CreateVersion7` and `Base64Url` exist since .NET 9.
 
@@ -21,6 +21,14 @@ Requirements: Docker (Compose v2). Everything else runs in containers.
 docker compose up --build
 ```
 
+This starts the core stack: it crawls server-rendered HTML. **JavaScript rendering** (the Renderer service with headless Chromium) is in a second compose file. Its image is the slowest to build and the browser needs up to 3 GB of RAM:
+
+```bash
+docker compose -f docker-compose.yml -f compose.rendering.yaml up --build
+```
+
+Without the Renderer, `renderMode: Auto` behaves like `Never` and `Always` is rejected with a validation error.
+
 | What | URL |
 |---|---|
 | **UI** | http://localhost:3000 |
@@ -33,10 +41,18 @@ docker compose up --build
 You can scale out workers and renderers independently. Replicas compete for messages on their queue:
 
 ```bash
-docker compose up --build --scale worker=3 --scale renderer=2
+docker compose -f docker-compose.yml -f compose.rendering.yaml up --build --scale worker=3 --scale renderer=2
 ```
 
-Try `https://books.toscrape.com/`, a sandbox site made for scraping practice. With the defaults (depth 2, 200 pages) it finishes in a few seconds. For a client-side-rendered site, try a Blazor WebAssembly blog such as `https://alvinashcraft.com/` with depth 2 and 40 pages: its server HTML is a "Loading…" shell with no links, so it is crawled in the browser (about 50 s with one renderer replica).
+### Reviewing in 10 minutes
+
+1. `docker compose up --build`, open http://localhost:3000.
+2. **Start Crawl** with `https://books.toscrape.com/` (a sandbox made for scraping practice). With the defaults (depth 2, 200 pages) it finishes in a few seconds. **Job Details** polls the progress, then shows the tree. Every page has its Domain Link Ratio, HTTP status, and error if it failed.
+3. Try `https://python.org/` with depth 1. It redirects to `www.python.org`, which the job records as its canonical host ("Starting domain: python.org → www.python.org"), so the site's links still count as internal.
+4. **History** lists the jobs, newest first.
+5. Open http://localhost:15672 (crawler/crawler) to see the queues, retry tiers and DLQs, and http://localhost:18888 for traces and structured logs with `JobId` on every line.
+6. With rendering on (the second command above), crawl a client-side-rendered site, e.g. the Blazor WebAssembly blog `https://alvinashcraft.com/` with depth 2 and 40 pages. Its server HTML is a "Loading…" shell with no links, so the job switches to the browser (the "JS rendered" badges; about 50 s with one renderer replica).
+7. For the code, start with [Architecture](#architecture), [Event-driven design](#event-driven-design) and `CrawlPageStore`, the write transaction where idempotency, the page budget, shortest depth and job completion meet.
 
 ### Running locally without containers for the apps
 
@@ -55,6 +71,13 @@ cd ../frontend && npm ci && npm run dev    # http://localhost:5173 (proxies /api
 cd backend && dotnet test            # unit + integration (integration needs Docker running;
                                      # the fixture installs Playwright's headless Chromium on first run)
 cd frontend && npm test && npm run lint && npm run typecheck
+```
+
+End-to-end tests (Playwright) drive the UI against the running stack, which crawls the backend's HTML fixtures served by an extra container. `compose.e2e.yaml` adds that container and allows crawling its private address:
+
+```bash
+docker compose -f docker-compose.yml -f compose.e2e.yaml up -d --build
+cd frontend && npx playwright install chromium && npm run e2e
 ```
 
 ---
@@ -203,7 +226,7 @@ There are two layers, because they handle different failures:
 
 | Layer | Handles | Policy |
 |---|---|---|
-| **Browser (Renderer)** | the *target website* in the browser: navigation timeout, `net::ERR_*`, HTTP ≥ 400 | Recorded as a page result (`Failed`), like the HTTP layer. A crashed or disconnected browser is an infrastructure failure: the message is retried and the browser relaunched. |
+| **Browser (Renderer)** | the *target website* in the browser: navigation timeout, `net::ERR_*`, HTTP ≥ 400 | The browser has no retry policy of its own, so **transient** failures (timeout, `net::ERR_*`, `5xx`, `429`) are retried through the message layer's delay tiers below; nothing is written before. On the last attempt the page is recorded as `Failed`, like the HTTP layer does. `4xx` and blocked destinations are recorded at once. A crashed or disconnected browser is an infrastructure failure: the message is retried and the browser relaunched. |
 | **HTTP (in-process, Polly)** | the *target website*: connection errors, attempt timeouts, `408`, `429`, `5xx` | 10 s per attempt, 2 retries with exponential back-off and jitter, 45 s total; a circuit breaker **per target host**. If the page still fails it is recorded as `Failed` with the reason. That is a valid crawl result, **not** a message failure. 4xx, non-HTML and SSRF-blocked targets are not retried. |
 | **Message (broker, delayed retry)** | *our own infrastructure*: PostgreSQL transient errors (`NpgsqlException.IsTransient`, serialization failure, deadlock, lock timeout, admin shutdown), `TimeoutException`, I/O and socket errors, RabbitMQ connection errors, plus **unexpected exceptions** (likely bugs, so they stay replayable) | Republished to `crawler.crawl-page.retry.{1,2,3}` with TTLs of **5 s, 30 s and 2 min**. On expiry each tier dead-letters back to the main queue (`x-dead-letter-strategy: at-least-once`). After the last tier the message goes to the DLQ. |
 
@@ -246,6 +269,7 @@ On `SIGTERM` the consumer cancels its subscription, so no new deliveries arrive.
   * A known page reached by a shorter path gets the lower depth and the new parent. If it was already processed, its stored internal links are expanded again, transitively.
   * The integration test `Pages_keep_their_shortest_depth_even_when_a_longer_path_finds_them_first` reproduces the race with a deliberately slow page.
 * **Max pages:** 200 by default, 1–1000 allowed. This counts *scheduled* pages and is enforced atomically.
+* **Character encoding** is detected the way browsers do it: a byte order mark, then the `Content-Type` charset, then `<meta charset>` (or `http-equiv`) in the first 1024 bytes, then UTF-8. `iso-8859-1` and `us-ascii` are decoded as `windows-1252`, as the WHATWG Encoding Standard requires.
 * **HTML only:** responses whose `Content-Type` is not `text/html` or `application/xhtml+xml` are recorded as `Skipped`. Links with obvious binary extensions (`.pdf`, `.png`, `.zip`, …) are not scheduled, to save the page budget, but they still count as outgoing links.
 * **Domain Link Ratio** = internal ÷ total, where *total* is the number of **distinct** valid http(s) links on the page, **excluding links to the page itself** (e.g. `#section`). A page with no links has ratio 0.
 * **Limits:** responses over 2 MB are truncated, at most 5 redirects are followed, and each worker opens at most 4 concurrent connections per target host.
@@ -281,7 +305,7 @@ Errors are RFC 9457 `application/problem+json` and include a `traceId`. A databa
 * **Migrations** run as a one-shot `migrations` service (`dotnet Crawler.Api.dll migrate`) before the API and worker start. Applications don't migrate on startup in production, which avoids replicas racing each other.
 * **Configuration:** options classes are validated at startup (`ValidateOnStart`). Secrets come from the environment and `.env`; see `.env.example`.
 * **Build hygiene:** central package management, `TreatWarningsAsErrors`, .NET analyzers at `latest-recommended`, and nullable reference types enabled.
-* **CI:** `.github/workflows/ci.yml` builds and tests the backend (including the Testcontainers integration tests), lints, typechecks, tests and builds the frontend, and builds the container images. Dependabot covers NuGet, npm, Docker and Actions.
+* **CI:** `.github/workflows/ci.yml` builds and tests the backend (including the Testcontainers integration tests), lints, typechecks, tests and builds the frontend, builds every container image, then starts the stack and runs the Playwright end-to-end tests against it. Dependabot covers NuGet, npm, Docker and Actions with weekly, grouped **minor and patch** updates. Major versions are upgraded deliberately, with the release notes read.
 
 ---
 
@@ -320,8 +344,7 @@ It also shows the extensibility of the design: a new way of fetching pages was a
 * Re-expanding a page reached by a shorter path uses its stored edges, which are capped at 2,000 per page.
 * JavaScript rendering is heuristic. App-shell detection can miss unusual setups (use `Always`), and the settle wait can stop before a very slow app has rendered. Links that only appear after user interaction (clicks, infinite scroll) are not discovered.
 * In `Auto`, the first page of a client-rendered site is fetched twice (plain, then in the browser). Its plain fetch is not stored.
-* Rendered pages are fetched by the browser without the Worker's HTTP retries and per-host circuit breaker; a failed navigation is recorded as a failed page.
-* The character set is taken from the `Content-Type` header, falling back to UTF-8. `<meta charset>` sniffing is not done.
+* Rendered pages have no per-host circuit breaker: transient failures are retried through the message retry tiers, one page at a time.
 * Canceling stops new work immediately, but pages already being fetched finish; their results are discarded.
 * The page budget counts scheduled pages, so pages that turn out to be non-HTML or `404` still use budget.
 * At most 2,000 edges are stored per page. The ratio is always computed from all links.

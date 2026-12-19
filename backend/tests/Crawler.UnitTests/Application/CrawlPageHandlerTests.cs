@@ -108,6 +108,63 @@ public sealed class CrawlPageHandlerTests
 
     private static CrawlPageMessage Message(PageWorkItem item) => new(item.JobId, item.PageId, item.Url, item.Depth);
 
+    private RenderPageHandler CreateRenderHandler()
+    {
+        var meterFactory = new ServiceCollection().AddMetrics().BuildServiceProvider().GetRequiredService<IMeterFactory>();
+        return new RenderPageHandler(
+            store,
+            new FetcherBackedRenderer(fetcher),
+            new PageOutcomeBuilder(new AngleSharpLinkExtractor()),
+            new CrawlerMetrics(meterFactory),
+            NullLogger<RenderPageHandler>.Instance);
+    }
+
+    public static TheoryData<FetchOutcome, int?> TransientRenderFailures => new()
+    {
+        { FetchOutcome.NetworkError, null },
+        { FetchOutcome.HttpError, 503 },
+        { FetchOutcome.HttpError, 429 },
+    };
+
+    [Theory]
+    [MemberData(nameof(TransientRenderFailures))]
+    public async Task A_transient_render_failure_with_retries_left_is_retried_without_recording_anything(FetchOutcome outcome, int? status)
+    {
+        var item = store.Add(Root, depth: 0, maxDepth: 2, jobStatus: JobStatus.Running, renderMode: RenderMode.Always, renderRequested: true);
+        fetcher.Result = new FetchResult(outcome, new Uri(Root), status, null, null, "net::ERR_CONNECTION_RESET");
+
+        await Assert.ThrowsAsync<TransientPageFailureException>(
+            () => CreateRenderHandler().HandleAsync(Message(item), new DeliveryAttempt(1, IsLast: false), CancellationToken.None));
+
+        Assert.Empty(store.Outcomes);
+    }
+
+    [Fact]
+    public async Task A_transient_render_failure_on_the_last_attempt_records_the_page_as_failed()
+    {
+        var item = store.Add(Root + "x", depth: 1, maxDepth: 2, jobStatus: JobStatus.Running, renderMode: RenderMode.Always, renderRequested: true);
+        fetcher.Result = new FetchResult(FetchOutcome.NetworkError, new Uri(Root + "x"), null, null, null, "Timed out.");
+
+        await CreateRenderHandler().HandleAsync(Message(item), new DeliveryAttempt(4, IsLast: true), CancellationToken.None);
+
+        var recorded = Assert.Single(store.Outcomes);
+        Assert.Equal(PageStatus.Failed, recorded.Status);
+        Assert.Equal(FetchMode.Rendered, recorded.FetchMode);
+    }
+
+    [Theory]
+    [InlineData(FetchOutcome.HttpError, 404)]
+    [InlineData(FetchOutcome.Blocked, null)]
+    public async Task A_permanent_render_failure_is_recorded_at_once(FetchOutcome outcome, int? status)
+    {
+        var item = store.Add(Root + "y", depth: 1, maxDepth: 2, jobStatus: JobStatus.Running, renderMode: RenderMode.Always, renderRequested: true);
+        fetcher.Result = new FetchResult(outcome, new Uri(Root + "y"), status, null, null, "nope");
+
+        await CreateRenderHandler().HandleAsync(Message(item), new DeliveryAttempt(1, IsLast: false), CancellationToken.None);
+
+        Assert.Equal(PageStatus.Failed, Assert.Single(store.Outcomes).Status);
+    }
+
     [Fact]
     public async Task Computes_links_and_schedules_internal_html_children()
     {
@@ -289,6 +346,12 @@ public sealed class CrawlPageHandlerTests
             Calls++;
             return Task.FromResult(Result ?? new FetchResult(FetchOutcome.Html, url, 200, "text/html", Html, null));
         }
+    }
+
+    private sealed class FetcherBackedRenderer(FakeFetcher fetcher) : IPageRenderer
+    {
+        public Task<FetchResult> RenderAsync(Uri url, Guid jobId, CancellationToken cancellationToken) =>
+            fetcher.FetchAsync(url, cancellationToken);
     }
 
     private sealed class FakeStore : ICrawlPageStore

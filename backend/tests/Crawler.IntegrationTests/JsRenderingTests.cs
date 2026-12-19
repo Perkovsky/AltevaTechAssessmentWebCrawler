@@ -81,6 +81,24 @@ public sealed class JsRenderingTests(CrawlerSystemFixture system)
     }
 
     [Fact]
+    public async Task A_transient_render_failure_is_retried_through_the_retry_tiers()
+    {
+        using var client = system.CreateApiClient();
+
+        // The first request to /flaky/ gets 503; the browser has no retry of its own, the message pipeline does.
+        var jobId = await CrawlerSystemFixture.CreateJobAsync(
+            client, new Uri(system.Site.BaseUrl, "flaky/").AbsoluteUri, maxDepth: 0, renderMode: RenderMode.Always);
+        var job = await CrawlerSystemFixture.WaitForTerminalAsync(client, jobId, TimeSpan.FromSeconds(120));
+
+        Assert.Equal(JobStatus.Completed, job.Status);
+        var tree = await client.GetFromJsonAsync<JobTreeDto>($"/api/jobs/{jobId}/tree", Json, TestContext.Current.CancellationToken);
+        Assert.Equal(PageStatus.Completed, tree!.Root!.Status);
+        Assert.Equal(FetchMode.Rendered, tree.Root.FetchMode);
+        Assert.Equal(1, tree.Root.TotalLinks);
+        Assert.Equal(2, system.Site.RequestCount("/flaky/"));
+    }
+
+    [Fact]
     public async Task Rejects_an_unknown_render_mode()
     {
         using var client = system.CreateApiClient();

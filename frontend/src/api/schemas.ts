@@ -44,6 +44,8 @@ export const jobSchema = z.object({
   jobId: z.string().min(1),
   url: z.string(),
   rootHost: z.string(),
+  /** Host the start URL redirected to (e.g. www.example.com); its links count as internal too. */
+  canonicalHost: z.string().nullable(),
   status: jobStatusSchema,
   maxDepth: z.number().int(),
   maxPages: z.number().int(),

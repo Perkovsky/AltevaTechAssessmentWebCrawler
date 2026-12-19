@@ -1,0 +1,25 @@
+# End-to-end test stack: the main stack plus a local fixture website to crawl, served at
+# http://fixture-site.test:8080/ inside the network. Crawling a private address must be allowed for that, so it is
+# turned on here, and only here.
+#
+#   docker compose -f docker-compose.yml -f compose.e2e.yaml up -d --build
+#   cd frontend && npm run e2e
+
+services:
+  fixture-site:
+    image: nginxinc/nginx-unprivileged:1.29-alpine
+    volumes:
+      - ./backend/tests/Crawler.IntegrationTests/Fixtures/site:/usr/share/nginx/html:ro
+    networks:
+      default:
+        aliases: [fixture-site.test]
+    restart: unless-stopped
+
+  api:
+    environment:
+      Crawl__Http__AllowPrivateNetworks: "true"
+
+  worker:
+    environment:
+      Crawl__Http__AllowPrivateNetworks: "true"
+    depends_on: [fixture-site]

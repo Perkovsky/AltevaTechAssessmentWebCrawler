@@ -12,6 +12,7 @@ export function makeJob(overrides: Partial<Job> = {}): Job {
     maxPages: 200,
     renderMode: 'Auto',
     jsRenderingDetected: false,
+    canonicalHost: null,
     createdAt: '2026-12-19T10:00:00Z',
     startedAt: '2026-12-19T10:00:01Z',
     completedAt: '2026-12-19T10:00:13Z',

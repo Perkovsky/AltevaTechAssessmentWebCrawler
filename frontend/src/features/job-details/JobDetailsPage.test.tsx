@@ -64,6 +64,19 @@ describe('JobDetailsPage', () => {
     expect(screen.getByText('JS rendering').nextElementSibling).toHaveTextContent('Auto · in use')
   })
 
+  it('shows the host the start URL redirected to', async () => {
+    mockApi((url) =>
+      url.endsWith('/tree')
+        ? jsonResponse({ jobId: JOB_ID, status: 'Completed', root: makeTree() })
+        : jsonResponse(makeJob({ rootHost: 'example.com', canonicalHost: 'www.example.com' })),
+    )
+    renderRoutes(routes, `/jobs/${JOB_ID}`)
+
+    expect((await screen.findByText('Starting domain')).nextElementSibling).toHaveTextContent(
+      'example.com → www.example.com · the start URL redirected here; both count as internal',
+    )
+  })
+
   it('does not show the JS rendering note for static sites', async () => {
     mockApi((url) =>
       url.endsWith('/tree')

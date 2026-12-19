@@ -39,6 +39,18 @@ public sealed class FixtureWebSite : IAsyncDisposable
         app.MapGet("/redirect/start", (HttpContext c) => Results.Redirect($"http://localhost:{c.Request.Host.Port}/"));
         app.MapGet("/redirect/away", (HttpContext c) => Results.Redirect($"http://localhost:{c.Request.Host.Port}/about.html"));
 
+        // A flaky page: the first request gets 503 (which browsers never retry by themselves), later ones succeed.
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.Equals("/flaky/", StringComparison.Ordinal) && RequestCount("/flaky/") == 1)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
+
+            await next(context);
+        });
+
         // A slow page: lets a longer discovery path win the race (see the depth test).
         app.Use(async (context, next) =>
         {

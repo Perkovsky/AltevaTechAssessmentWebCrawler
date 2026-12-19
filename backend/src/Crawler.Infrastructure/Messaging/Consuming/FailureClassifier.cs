@@ -23,6 +23,7 @@ public static class FailureClassifier
     public static FailureKind Classify(Exception exception) => exception switch
     {
         PoisonMessageException or JsonException => FailureKind.Poison,
+        TransientPageFailureException => FailureKind.Transient,
         NpgsqlException { IsTransient: true } => FailureKind.Transient,
         PostgresException { SqlState: "40001" or "40P01" or "55P03" or "57P01" } => FailureKind.Transient, // serialization, deadlock, lock timeout, admin shutdown
         TimeoutException or IOException or SocketException or OperationInterruptedException or AlreadyClosedException or BrokerUnreachableException => FailureKind.Transient,

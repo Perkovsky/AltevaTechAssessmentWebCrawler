@@ -10,6 +10,8 @@ TestResults/
 node_modules/
 dist/
 coverage/
+test-results/
+playwright-report/
 *.local
 
 # Env & OS
