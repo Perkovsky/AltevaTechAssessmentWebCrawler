@@ -37,7 +37,7 @@ jobs:
       # Integration tests start PostgreSQL and RabbitMQ with Testcontainers (Docker is available on the runner)
       # and render JavaScript fixture pages in the browser installed above.
       - run: dotnet test --solution Crawler.slnx -c Release --no-build --report-xunit-trx --results-directory TestResults
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: backend-test-results
