@@ -34,6 +34,21 @@ public sealed class FixtureWebSite : IAsyncDisposable
             return next(context);
         });
         app.MapGet("/api/data", () => Results.Json(new { hello = "world" }));
+
+        // The site is served on 127.0.0.1; "localhost" is the same server under another host name.
+        app.MapGet("/redirect/start", (HttpContext c) => Results.Redirect($"http://localhost:{c.Request.Host.Port}/"));
+        app.MapGet("/redirect/away", (HttpContext c) => Results.Redirect($"http://localhost:{c.Request.Host.Port}/about.html"));
+
+        // A slow page: lets a longer discovery path win the race (see the depth test).
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.Equals("/depth/slow.html", StringComparison.Ordinal))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), context.RequestAborted);
+            }
+
+            await next(context);
+        });
         app.UseFileServer(new FileServerOptions
         {
             FileProvider = new PhysicalFileProvider(Path.Combine(AppContext.BaseDirectory, "Fixtures", "site")),

@@ -40,6 +40,9 @@ public sealed class CrawlJob
 
     public RenderMode RenderMode { get; private set; }
 
+    /// <summary>Host the start URL redirected to, when different from <see cref="RootHost"/>; also internal.</summary>
+    public string? CanonicalHost { get; private set; }
+
     /// <summary>Set (in Auto mode) once a page was found to be client-side rendered; later pages skip the plain fetch.</summary>
     public bool JsRenderingDetected { get; private set; }
 

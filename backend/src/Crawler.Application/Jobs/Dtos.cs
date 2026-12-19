@@ -22,7 +22,8 @@ public sealed record JobDetailsDto(
     string? FailureReason,
     JobProgressDto Progress,
     RenderMode RenderMode,
-    bool JsRenderingDetected);
+    bool JsRenderingDetected,
+    string? CanonicalHost = null);
 
 public sealed record JobSummaryDto(
     Guid JobId,

@@ -21,6 +21,7 @@ internal sealed class CrawlJobConfiguration : IEntityTypeConfiguration<CrawlJob>
         builder.Property(j => j.Id).ValueGeneratedNever();
         builder.Property(j => j.RootUrl).HasMaxLength(UrlNormalizer.MaxUrlLength);
         builder.Property(j => j.RootHost).HasMaxLength(255);
+        builder.Property(j => j.CanonicalHost).HasMaxLength(255);
         builder.Property(j => j.Status).HasConversion<string>().HasMaxLength(16);
         builder.Property(j => j.FailureReason).HasMaxLength(2000);
         builder.Property(j => j.RenderMode).HasConversion<string>().HasMaxLength(8);

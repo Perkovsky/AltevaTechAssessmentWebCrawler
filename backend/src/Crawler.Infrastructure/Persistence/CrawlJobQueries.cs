@@ -24,7 +24,8 @@ internal sealed class CrawlJobQueries(CrawlerDbContext db) : ICrawlJobQueries
                 job.FailureReason,
                 JobProgressDto.From(job.PagesTotal, job.PagesProcessed, job.PagesFailed),
                 job.RenderMode,
-                job.JsRenderingDetected);
+                job.JsRenderingDetected,
+                job.CanonicalHost);
     }
 
     public async Task<JobPagesSnapshot?> GetJobPagesAsync(Guid jobId, CancellationToken cancellationToken)

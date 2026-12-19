@@ -122,23 +122,78 @@ public sealed class CrawlPageHandlerTests
         Assert.Equal(2, outcome.InternalLinks);
         Assert.Equal(2d / 3, outcome.DomainLinkRatio, precision: 10);
         Assert.Equal(["https://example.com/a"], outcome.ChildUrls.Select(u => u.AbsoluteUri));
-        Assert.Equal(1, outcome.ChildDepth);
         Assert.Null(outcome.JobFailureReason);
         Assert.Equal(1, store.MarkedRunning);
     }
 
     [Fact]
-    public async Task Does_not_schedule_children_at_max_depth()
+    public async Task Reports_crawlable_links_even_at_max_depth_because_the_store_decides_from_the_current_depth()
     {
+        // The page may be reached by a shorter path while it is being fetched; the write transaction re-checks.
         var item = store.Add(Root + "deep", depth: 2, maxDepth: 2, jobStatus: JobStatus.Running);
         fetcher.Html = """<a href="/next">next</a>""";
 
         await CreateHandler().HandleAsync(Message(item), CancellationToken.None);
 
         var outcome = Assert.Single(store.Outcomes);
-        Assert.Single(outcome.Links);
-        Assert.Empty(outcome.ChildUrls);
+        Assert.Equal(["https://example.com/next"], outcome.ChildUrls.Select(u => u.AbsoluteUri));
         Assert.Equal(0, store.MarkedRunning);
+    }
+
+    [Fact]
+    public async Task A_start_url_redirecting_to_another_host_makes_that_host_internal()
+    {
+        var item = store.Add(Root, depth: 0, maxDepth: 2);
+        var finalUrl = new Uri("https://www.example.com/");
+        fetcher.Result = new FetchResult(FetchOutcome.Html, finalUrl, 200, "text/html",
+            """<a href="/about">about</a><a href="https://example.com/old">old</a><a href="https://other.org/">ext</a>""", null);
+
+        await CreateHandler().HandleAsync(Message(item), CancellationToken.None);
+
+        var outcome = Assert.Single(store.Outcomes);
+        Assert.Equal("www.example.com", outcome.CanonicalHost);
+        Assert.Equal(2, outcome.InternalLinks); // www.example.com/about and example.com/old
+        Assert.Equal(["https://www.example.com/about", "https://example.com/old"], outcome.ChildUrls.Select(u => u.AbsoluteUri));
+    }
+
+    [Fact]
+    public async Task Links_on_the_canonical_host_stay_internal_for_later_pages()
+    {
+        var item = store.Add("https://www.example.com/about", depth: 1, maxDepth: 2, jobStatus: JobStatus.Running, canonicalHost: "www.example.com");
+        fetcher.Html = """<a href="/team">team</a>""";
+
+        await CreateHandler().HandleAsync(Message(item), CancellationToken.None);
+
+        Assert.Equal(1, Assert.Single(store.Outcomes).InternalLinks);
+    }
+
+    [Theory]
+    [InlineData("https://example.com/docs", "https://example.com/docs/", "https://example.com/docs/")]
+    [InlineData("https://example.com/docs/", "https://example.com/docs/#intro", null)] // same normalized URL
+    public async Task A_redirect_within_the_domain_reports_the_final_url(string pageUrl, string finalUrl, string? expected)
+    {
+        var item = store.Add(pageUrl, depth: 1, maxDepth: 2, jobStatus: JobStatus.Running);
+        fetcher.Result = new FetchResult(FetchOutcome.Html, new Uri(finalUrl), 200, "text/html", "<p>x</p>", null);
+
+        await CreateHandler().HandleAsync(Message(item), CancellationToken.None);
+
+        Assert.Equal(expected, Assert.Single(store.Outcomes).FinalUrl);
+    }
+
+    [Fact]
+    public async Task A_page_redirecting_outside_the_starting_domain_is_skipped_not_analysed()
+    {
+        var item = store.Add(Root + "out", depth: 1, maxDepth: 2, jobStatus: JobStatus.Running);
+        fetcher.Result = new FetchResult(FetchOutcome.Html, new Uri("https://other.org/landing"), 200, "text/html", """<a href="/x">x</a>""", null);
+
+        await CreateHandler().HandleAsync(Message(item), CancellationToken.None);
+
+        var outcome = Assert.Single(store.Outcomes);
+        Assert.Equal(PageStatus.Skipped, outcome.Status);
+        Assert.Contains("https://other.org/landing", outcome.Error, StringComparison.Ordinal);
+        Assert.Empty(outcome.Links);
+        Assert.Empty(outcome.ChildUrls);
+        Assert.Null(outcome.JobFailureReason);
     }
 
     [Fact]
@@ -247,10 +302,10 @@ public sealed class CrawlPageHandlerTests
 
         public PageWorkItem Add(
             string url, int depth, int maxDepth, PageStatus pageStatus = PageStatus.Pending, JobStatus jobStatus = JobStatus.Pending,
-            RenderMode renderMode = RenderMode.Never, bool jsDetected = false, bool renderRequested = false)
+            RenderMode renderMode = RenderMode.Never, bool jsDetected = false, bool renderRequested = false, string? canonicalHost = null)
         {
             var item = new PageWorkItem(Guid.NewGuid(), items.Count + 1, url, depth, pageStatus, jobStatus, "example.com", maxDepth,
-                renderMode, jsDetected, renderRequested);
+                renderMode, jsDetected, renderRequested, canonicalHost);
             items[item.PageId] = item;
             return item;
         }

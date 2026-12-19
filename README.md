@@ -7,7 +7,7 @@ Submit a URL, crawl it asynchronously, and explore the result as a tree of pages
 | **Backend** | .NET 10 (LTS) · ASP.NET Core Minimal APIs · EF Core 10 + Npgsql · RabbitMQ.Client 7 · Polly (via `Microsoft.Extensions.Http.Resilience`) · AngleSharp · Playwright (headless Chromium) · OpenTelemetry |
 | **Infrastructure** | PostgreSQL 18 · RabbitMQ 4.2 (quorum queues) · Docker Compose · Aspire Dashboard (OTLP) |
 | **Frontend** | React 19 · Vite 8 · TypeScript (strict) · React Router · TanStack Query · zod · Vitest |
-| **Quality** | 139 unit tests + 12 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML and SPA fixtures) · 57 frontend tests · GitHub Actions |
+| **Quality** | 144 unit tests + 15 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML, SPA, redirect and depth-race fixtures) · 57 frontend tests · GitHub Actions |
 
 > **Why .NET 10 instead of .NET 8:** the assignment names .NET 8. Support for .NET 8 ended on 10 Nov 2026, so a production service started today should use the current LTS, .NET 10. Nothing in the code depends on .NET 10–only features in a way that matters for the design: the C# features used are cosmetic, and `Guid.CreateVersion7` and `Base64Url` exist since .NET 9.
 
@@ -229,6 +229,8 @@ On `SIGTERM` the consumer cancels its subscription, so no new deliveries arrive.
 
 * **Scope:** only pages on the *starting domain* are crawled. External links are recorded and counted but never fetched.
 * **Starting domain:** the exact host of the job's start URL, compared case-insensitively with IDN converted to punycode. The port and scheme are ignored. `www.example.com` and `example.com` are therefore different domains, as the spec defines.
+  * **Exception: the start URL redirects to another host** (e.g. `example.com` → `www.example.com`, or a moved domain). That host is stored as the job's `canonicalHost` and is internal too. Otherwise every link on the site would count as external and the crawl would stop at one page.
+* **Redirects:** a page that redirects within the domain is recorded under its **final URL** (e.g. `/docs` → `/docs/`). If the job already has that URL, the page is `Skipped` as a redirect to a known page, so no URL is processed twice. A page (other than the start URL) that redirects **outside** the domain is `Skipped` with the target in its error; foreign content is never analysed as if it were the site's.
 * **Normalization** (`UrlNormalizer`):
   * resolve relative links against the page URL, or against `<base href>` when present (and against the final URL after redirects)
   * accept only `http`/`https`, so `mailto:`, `tel:`, `javascript:`, `data:` and the like are ignored
@@ -237,8 +239,12 @@ On `SIGTERM` the consumer cancels its subscription, so no new deliveries arrive.
   * resolve dot-segments, and use `/` for an empty path
   * strip tabs and newlines inside hrefs, as browsers do
   * keep the query string verbatim
-* **Duplicates:** a normalized URL is crawled at most once per job. The tree shows each page once, under the page that discovered it first, which makes it a BFS spanning tree.
+* **Duplicates:** a normalized URL is crawled at most once per job. The tree shows each page once, under the parent of its shortest discovery path, which makes it a BFS spanning tree.
 * **Depth:** the root is depth 0. Pages at `maxDepth` are fetched and analysed, but their links are not followed. The default is 2 and the allowed range is 0–5.
+  * **Depth is always the shortest distance from the start URL,** even though pages are processed in parallel and discovery is therefore not strictly breadth-first. A page can first be found through a longer path, for example when the shorter path goes through a slow page.
+  * Whether a page's links are followed is decided in the write transaction from its depth *as stored now*.
+  * A known page reached by a shorter path gets the lower depth and the new parent. If it was already processed, its stored internal links are expanded again, transitively.
+  * The integration test `Pages_keep_their_shortest_depth_even_when_a_longer_path_finds_them_first` reproduces the race with a deliberately slow page.
 * **Max pages:** 200 by default, 1–1000 allowed. This counts *scheduled* pages and is enforced atomically.
 * **HTML only:** responses whose `Content-Type` is not `text/html` or `application/xhtml+xml` are recorded as `Skipped`. Links with obvious binary extensions (`.pdf`, `.png`, `.zip`, …) are not scheduled, to save the page budget, but they still count as outgoing links.
 * **Domain Link Ratio** = internal ÷ total, where *total* is the number of **distinct** valid http(s) links on the page, **excluding links to the page itself** (e.g. `#section`). A page with no links has ratio 0.
@@ -309,7 +315,9 @@ It also shows the extensibility of the design: a new way of fetching pages was a
 
 ### Known limitations
 
-* The starting domain is an exact host match, so subdomains and `www` variants count as external. The spec defines it this way, but a "registrable domain" option would be more useful.
+* The starting domain is an exact host match, so subdomains and `www` variants count as external, unless the start URL itself redirects to them. The spec defines it this way, but a "registrable domain" option would be more useful.
+* Redirects are followed by the HTTP client, so a page that redirects off-domain is still downloaded once before it is skipped.
+* Re-expanding a page reached by a shorter path uses its stored edges, which are capped at 2,000 per page.
 * JavaScript rendering is heuristic. App-shell detection can miss unusual setups (use `Always`), and the settle wait can stop before a very slow app has rendered. Links that only appear after user interaction (clicks, infinite scroll) are not discovered.
 * In `Auto`, the first page of a client-rendered site is fetched twice (plain, then in the browser). Its plain fetch is not stored.
 * Rendered pages are fetched by the browser without the Worker's HTTP retries and per-host circuit breaker; a failed navigation is recorded as a failed page.

@@ -14,7 +14,10 @@ public sealed record PageLinkAnalysis(IReadOnlyList<DiscoveredLink> Links, int I
 /// </summary>
 public static class PageLinkAnalyzer
 {
-    public static PageLinkAnalysis Analyze(IEnumerable<string> hrefs, Uri baseUri, IReadOnlySet<Uri> selfUrls, string rootHost)
+    public static PageLinkAnalysis Analyze(IEnumerable<string> hrefs, Uri baseUri, IReadOnlySet<Uri> selfUrls, string rootHost) =>
+        Analyze(hrefs, baseUri, selfUrls, [rootHost]);
+
+    public static PageLinkAnalysis Analyze(IEnumerable<string> hrefs, Uri baseUri, IReadOnlySet<Uri> selfUrls, IReadOnlyCollection<string> internalHosts)
     {
         ArgumentNullException.ThrowIfNull(hrefs);
         ArgumentNullException.ThrowIfNull(selfUrls);
@@ -30,7 +33,7 @@ public static class PageLinkAnalyzer
                 continue;
             }
 
-            var isInternal = CrawlScope.IsInternal(url, rootHost);
+            var isInternal = CrawlScope.IsInternal(url, internalHosts);
             internalCount += isInternal ? 1 : 0;
             links.Add(new DiscoveredLink(url, isInternal));
         }

@@ -40,7 +40,7 @@ public sealed class MessagingRobustnessTests(CrawlerSystemFixture system)
 
             var store = scope.ServiceProvider.GetRequiredService<ICrawlPageStore>();
             var replay = new PageOutcome(jobId, root.PageId, PageStatus.Completed, 200, "text/html", "dup", null,
-                [new DiscoveredLink(new Uri("https://new-link.example/"), false)], 0, 0, [new Uri(system.Site.BaseUrl, "brand-new.html")], 1, null);
+                [new DiscoveredLink(new Uri("https://new-link.example/"), false)], 0, 0, [new Uri(system.Site.BaseUrl, "brand-new.html")], null);
             Assert.Equal(PageCompletionStatus.JobFinished, (await store.CompletePageAsync(replay, TestContext.Current.CancellationToken)).Status);
         }
 

@@ -19,6 +19,18 @@ public static class CrawlScope
         return string.Equals(UrlNormalizer.HostOf(link), rootHost, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Internal = on one of the job's hosts: the start URL's host and, when the start URL redirected to another host
+    /// (e.g. <c>example.com</c> → <c>www.example.com</c>), that canonical host too.
+    /// </summary>
+    public static bool IsInternal(Uri link, IReadOnlyCollection<string> internalHosts)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        ArgumentNullException.ThrowIfNull(internalHosts);
+        var host = UrlNormalizer.HostOf(link);
+        return internalHosts.Any(h => string.Equals(h, host, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static bool IsLikelyHtml(Uri link)
     {
         ArgumentNullException.ThrowIfNull(link);

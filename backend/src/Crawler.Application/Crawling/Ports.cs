@@ -47,8 +47,22 @@ public sealed record PageWorkItem(
     int MaxDepth,
     RenderMode RenderMode = RenderMode.Never,
     bool JsRenderingDetected = false,
-    bool RenderRequested = false);
+    bool RenderRequested = false,
+    string? CanonicalHost = null)
+{
+    /// <summary>The job's internal hosts: the start URL's host and the host it redirected to, if any.</summary>
+    public IReadOnlyList<string> InternalHosts => CanonicalHost is null ? [RootHost] : [RootHost, CanonicalHost];
+}
 
+/// <param name="ChildUrls">
+/// Internal links worth crawling, in discovery order, regardless of depth: whether they are followed is decided in
+/// the write transaction from the page's current depth, which may have been lowered meanwhile (see the store).
+/// </param>
+/// <param name="CanonicalHost">For the root page only: the host the start URL redirected to, if different.</param>
+/// <param name="FinalUrl">
+/// The normalized URL the page redirected to within the job's domain, when different from the page's URL. The page is
+/// then recorded under that URL, or skipped if the job already has a page for it (no URL is processed twice).
+/// </param>
 public sealed record PageOutcome(
     Guid JobId,
     long PageId,
@@ -61,13 +75,14 @@ public sealed record PageOutcome(
     int InternalLinks,
     double DomainLinkRatio,
     IReadOnlyList<Uri> ChildUrls,
-    int ChildDepth,
     string? JobFailureReason,
-    FetchMode FetchMode = FetchMode.Static)
+    FetchMode FetchMode = FetchMode.Static,
+    string? CanonicalHost = null,
+    string? FinalUrl = null)
 {
     public static PageOutcome Failure(
         PageWorkItem item, PageStatus status, int? httpStatus, string? contentType, string error, string? jobFailureReason, FetchMode fetchMode = FetchMode.Static) =>
-        new(item.JobId, item.PageId, status, httpStatus, contentType, null, error, [], 0, 0d, [], item.Depth + 1, jobFailureReason, fetchMode);
+        new(item.JobId, item.PageId, status, httpStatus, contentType, null, error, [], 0, 0d, [], jobFailureReason, fetchMode);
 }
 
 public enum PageCompletionStatus
@@ -99,8 +114,10 @@ public interface ICrawlPageStore
 
     /// <summary>
     /// In one transaction: records the page outcome (only if still Pending, and for a plain fetch only if the page was
-    /// not handed to the renderer), stores its edges, schedules unseen child pages within the job's page budget
-    /// (enqueuing their messages in the outbox), updates job counters and completes/fails the job when appropriate.
+    /// not handed to the renderer), stores its edges, and — if the page's current depth is below the job's max depth —
+    /// schedules unseen child pages within the page budget (enqueuing their messages in the outbox) and lowers the
+    /// depth of known pages now reachable by a shorter path (re-expanding those already processed). Then updates job
+    /// counters and completes/fails the job when appropriate.
     /// </summary>
     Task<PageCompletion> CompletePageAsync(PageOutcome outcome, CancellationToken cancellationToken);
 

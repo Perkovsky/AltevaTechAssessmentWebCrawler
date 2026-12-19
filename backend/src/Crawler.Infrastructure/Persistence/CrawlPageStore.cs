@@ -2,6 +2,7 @@ using System.Text.Json;
 using Crawler.Application.Crawling;
 using Crawler.Application.Jobs;
 using Crawler.Domain.Jobs;
+using Crawler.Domain.Links;
 using Crawler.Domain.Pages;
 using Crawler.Infrastructure.Messaging;
 using Crawler.Infrastructure.Outbox;
@@ -22,6 +23,13 @@ namespace Crawler.Infrastructure.Persistence;
 /// completions of the same job. That makes the max-pages budget and the "all pages processed → Completed"
 /// check exact without any application-level locking. HTTP fetching happens before, outside the transaction.
 /// </para>
+/// <para>
+/// Depth: pages are processed in parallel, so discovery is not strictly breadth-first — a page can first be found
+/// through a longer path. Each page keeps its <b>shortest</b> known depth: whether its links are followed is decided
+/// here, from its depth as stored now (not when it was fetched); a known page reached by a shorter path gets the lower
+/// depth and the shorter path's parent, and if it was already processed its stored internal links are expanded again
+/// (transitively), so <c>maxDepth</c> always means "shortest distance from the start URL".
+/// </para>
 /// </summary>
 internal sealed class CrawlPageStore(
     NpgsqlDataSource dataSource,
@@ -33,7 +41,7 @@ internal sealed class CrawlPageStore(
     {
         await using var command = dataSource.CreateCommand("""
             SELECT p.url, p.depth, p.status, j.status, j.root_host, j.max_depth,
-                   j.render_mode, j.js_rendering_detected, p.render_requested_at IS NOT NULL
+                   j.render_mode, j.js_rendering_detected, p.render_requested_at IS NOT NULL, j.canonical_host
             FROM crawl_pages p
             JOIN crawl_jobs j ON j.id = p.job_id
             WHERE p.id = @page_id AND p.job_id = @job_id
@@ -58,7 +66,8 @@ internal sealed class CrawlPageStore(
             reader.GetInt32(5),
             Enum.Parse<RenderMode>(reader.GetString(6)),
             reader.GetBoolean(7),
-            reader.GetBoolean(8));
+            reader.GetBoolean(8),
+            reader.IsDBNull(9) ? null : reader.GetString(9));
     }
 
     public async Task MarkJobRunningAsync(Guid jobId, CancellationToken cancellationToken)
@@ -91,15 +100,36 @@ internal sealed class CrawlPageStore(
             return new PageCompletion(PageCompletionStatus.JobFinished, 0, job.Status);
         }
 
-        if (!await ClaimPageAsync(connection, transaction, outcome, now, cancellationToken))
+        // A redirect to a URL the job already has must not process that URL twice.
+        var aliasOfKnownPage = outcome.FinalUrl is { } finalUrl
+            && await IsKnownUrlAsync(connection, transaction, outcome.JobId, outcome.PageId, finalUrl, cancellationToken);
+        if (aliasOfKnownPage)
+        {
+            outcome = outcome with
+            {
+                Status = PageStatus.Skipped,
+                Error = $"Redirects to {outcome.FinalUrl}, which is already part of this job.",
+                Links = [],
+                InternalLinks = 0,
+                DomainLinkRatio = 0,
+                ChildUrls = [],
+            };
+        }
+
+        // The depth as stored now: it may have been lowered while the page was being fetched.
+        if (await ClaimPageAsync(connection, transaction, outcome, now, cancellationToken) is not { } depth)
         {
             return new PageCompletion(PageCompletionStatus.AlreadyProcessed, 0, job.Status);
         }
 
+        if (outcome.FinalUrl is not null && !aliasOfKnownPage)
+        {
+            await RenamePageAsync(connection, transaction, outcome.PageId, outcome.FinalUrl, cancellationToken);
+        }
+
         await InsertEdgesAsync(connection, transaction, outcome, cancellationToken);
 
-        var budget = job.MaxPages - job.PagesTotal;
-        var scheduled = await ScheduleChildrenAsync(connection, transaction, outcome, budget, now, cancellationToken);
+        var scheduled = await ExpandAsync(connection, transaction, outcome.JobId, job, outcome.PageId, depth, outcome.ChildUrls, now, cancellationToken);
 
         var jobStatus = await UpdateJobAsync(connection, transaction, outcome, scheduled, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -189,16 +219,38 @@ internal sealed class CrawlPageStore(
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid jobId, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT status, pages_total, max_pages FROM crawl_jobs WHERE id = @job_id FOR UPDATE", connection, transaction);
+            "SELECT status, pages_total, max_pages, max_depth FROM crawl_jobs WHERE id = @job_id FOR UPDATE", connection, transaction);
         command.Parameters.AddWithValue("job_id", jobId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
-            ? new LockedJob(Enum.Parse<JobStatus>(reader.GetString(0)), reader.GetInt32(1), reader.GetInt32(2))
+            ? new LockedJob(Enum.Parse<JobStatus>(reader.GetString(0)), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3))
             : null;
     }
 
-    private static async Task<bool> ClaimPageAsync(
+    private static async Task<bool> IsKnownUrlAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Guid jobId, long pageId, string url, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM crawl_pages WHERE job_id = @job_id AND url = @url AND id <> @page_id)", connection, transaction);
+        command.Parameters.AddWithValue("job_id", jobId);
+        command.Parameters.AddWithValue("url", url);
+        command.Parameters.AddWithValue("page_id", pageId);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    // Safe under the job lock: every insert of a page of this job happens while holding it.
+    private static async Task RenamePageAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long pageId, string url, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("UPDATE crawl_pages SET url = @url WHERE id = @page_id", connection, transaction);
+        command.Parameters.AddWithValue("url", url);
+        command.Parameters.AddWithValue("page_id", pageId);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>Records the outcome if the page is still Pending; returns its current depth, or null for a duplicate.</summary>
+    private static async Task<int?> ClaimPageAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, PageOutcome outcome, DateTimeOffset now, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
@@ -209,6 +261,7 @@ internal sealed class CrawlPageStore(
             WHERE id = @page_id AND job_id = @job_id AND status = 'Pending'
               -- once handed to the renderer, only the rendered result may complete the page
               AND (@fetch_mode = 'Rendered' OR render_requested_at IS NULL)
+            RETURNING depth
             """, connection, transaction);
         command.Parameters.AddWithValue("fetch_mode", outcome.FetchMode.ToString());
         command.Parameters.AddWithValue("status", outcome.Status.ToString());
@@ -223,7 +276,7 @@ internal sealed class CrawlPageStore(
         command.Parameters.AddWithValue("page_id", outcome.PageId);
         command.Parameters.AddWithValue("job_id", outcome.JobId);
 
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        return (int?)await command.ExecuteScalarAsync(cancellationToken);
     }
 
     private async Task InsertEdgesAsync(
@@ -247,17 +300,119 @@ internal sealed class CrawlPageStore(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static async Task<int> ScheduleChildrenAsync(
-        NpgsqlConnection connection, NpgsqlTransaction transaction, PageOutcome outcome, int budget, DateTimeOffset now, CancellationToken cancellationToken)
+    /// <summary>
+    /// Follows the links of a page at <paramref name="depth"/>: lowers known pages now reachable by a shorter path,
+    /// schedules unseen ones within the page budget, and re-expands lowered pages that were already processed.
+    /// Returns the number of new pages.
+    /// </summary>
+    private static async Task<int> ExpandAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid jobId,
+        LockedJob job,
+        long pageId,
+        int depth,
+        IReadOnlyList<Uri> childUrls,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
     {
-        if (budget <= 0 || outcome.ChildUrls.Count == 0)
+        var budget = job.MaxPages - job.PagesTotal;
+        var inserted = new List<(long Id, string Url, int Depth)>();
+        var work = new Queue<(long PageId, int Depth, string[] Urls)>();
+        work.Enqueue((pageId, depth, [.. childUrls.Select(u => u.AbsoluteUri)]));
+
+        while (work.TryDequeue(out var current))
         {
-            return 0;
+            if (current.Depth >= job.MaxDepth || current.Urls.Length == 0)
+            {
+                continue;
+            }
+
+            var childDepth = current.Depth + 1;
+            foreach (var lowered in await LowerDepthAsync(connection, transaction, jobId, current.PageId, current.Urls, childDepth, cancellationToken))
+            {
+                // Pending pages simply use the new depth when processed; processed ones follow their links again.
+                if (lowered.Status == PageStatus.Completed)
+                {
+                    work.Enqueue((lowered.Id, childDepth, await LoadInternalLinksAsync(connection, transaction, lowered.Id, cancellationToken)));
+                }
+            }
+
+            if (budget - inserted.Count > 0)
+            {
+                inserted.AddRange(await InsertChildrenAsync(
+                    connection, transaction, jobId, current.PageId, current.Urls, childDepth, budget - inserted.Count, now, cancellationToken));
+            }
         }
 
+        if (inserted.Count > 0)
+        {
+            // Children always start on the plain-fetch queue; the Worker forwards them to the renderer if needed.
+            await InsertOutboxAsync(
+                connection, transaction, jobId, CrawlPageMessage.MessageType, RabbitMqTopology.CrawlPage.RoutingKey, inserted, now, cancellationToken);
+        }
+
+        return inserted.Count;
+    }
+
+    private static async Task<List<(long Id, PageStatus Status)>> LowerDepthAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Guid jobId, long parentId, string[] urls, int depth, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            UPDATE crawl_pages SET depth = @depth, parent_page_id = @parent_id
+            WHERE job_id = @job_id AND url = ANY(@urls) AND depth > @depth
+            RETURNING id, status
+            """, connection, transaction);
+        command.Parameters.AddWithValue("depth", depth);
+        command.Parameters.AddWithValue("parent_id", parentId);
+        command.Parameters.AddWithValue("job_id", jobId);
+        command.Parameters.AddWithValue("urls", urls);
+
+        var lowered = new List<(long, PageStatus)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            lowered.Add((reader.GetInt64(0), Enum.Parse<PageStatus>(reader.GetString(1))));
+        }
+
+        return lowered;
+    }
+
+    // The crawlable internal links of an already processed page, from its stored edges, in discovery order.
+    private static async Task<string[]> LoadInternalLinksAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long pageId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT target_url FROM page_edges WHERE page_id = @page_id AND is_internal", connection, transaction);
+        command.Parameters.AddWithValue("page_id", pageId);
+
+        var urls = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var url = reader.GetString(0);
+            if (CrawlScope.IsLikelyHtml(new Uri(url)))
+            {
+                urls.Add(url);
+            }
+        }
+
+        return [.. urls];
+    }
+
+    private static async Task<List<(long Id, string Url, int Depth)>> InsertChildrenAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid jobId,
+        long parentId,
+        string[] urls,
+        int depth,
+        int budget,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         // Keep discovery order; skip URLs already known to the job; never exceed the remaining page budget.
-        var inserted = new List<(long Id, string Url)>();
-        await using (var command = new NpgsqlCommand("""
+        await using var command = new NpgsqlCommand("""
             INSERT INTO crawl_pages (job_id, url, depth, parent_page_id, status, total_links, internal_links, domain_link_ratio, discovered_at)
             SELECT @job_id, c.url, @depth, @parent_id, 'Pending', 0, 0, 0, @now
             FROM unnest(@urls::text[]) WITH ORDINALITY AS c(url, ord)
@@ -266,31 +421,22 @@ internal sealed class CrawlPageStore(
             LIMIT @budget
             ON CONFLICT (job_id, url) DO NOTHING
             RETURNING id, url
-            """, connection, transaction))
-        {
-            command.Parameters.AddWithValue("job_id", outcome.JobId);
-            command.Parameters.AddWithValue("depth", outcome.ChildDepth);
-            command.Parameters.AddWithValue("parent_id", outcome.PageId);
-            command.Parameters.AddWithValue("now", now);
-            command.Parameters.AddWithValue("urls", outcome.ChildUrls.Select(u => u.AbsoluteUri).ToArray());
-            command.Parameters.AddWithValue("budget", budget);
+            """, connection, transaction);
+        command.Parameters.AddWithValue("job_id", jobId);
+        command.Parameters.AddWithValue("depth", depth);
+        command.Parameters.AddWithValue("parent_id", parentId);
+        command.Parameters.AddWithValue("now", now);
+        command.Parameters.AddWithValue("urls", urls);
+        command.Parameters.AddWithValue("budget", budget);
 
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                inserted.Add((reader.GetInt64(0), reader.GetString(1)));
-            }
+        var inserted = new List<(long, string, int)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            inserted.Add((reader.GetInt64(0), reader.GetString(1), depth));
         }
 
-        if (inserted.Count > 0)
-        {
-            // Children always start on the plain-fetch queue; the Worker forwards them to the renderer if needed.
-            await InsertOutboxAsync(
-                connection, transaction, outcome.JobId, CrawlPageMessage.MessageType, RabbitMqTopology.CrawlPage.RoutingKey,
-                [.. inserted.Select(p => (p.Id, p.Url, outcome.ChildDepth))], now, cancellationToken);
-        }
-
-        return inserted.Count;
+        return inserted;
     }
 
     private static async Task InsertOutboxAsync(
@@ -299,7 +445,7 @@ internal sealed class CrawlPageStore(
         Guid jobId,
         string messageType,
         string routingKey,
-        IReadOnlyList<(long Id, string Url, int Depth)> pages,
+        List<(long Id, string Url, int Depth)> pages,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -349,7 +495,8 @@ internal sealed class CrawlPageStore(
                 completed_at = CASE
                     WHEN @job_failure IS NOT NULL OR pages_processed + 1 >= pages_total + @scheduled THEN @now
                     ELSE completed_at END,
-                failure_reason = COALESCE(left(@job_failure, 2000), failure_reason)
+                failure_reason = COALESCE(left(@job_failure, 2000), failure_reason),
+                canonical_host = COALESCE(canonical_host, @canonical_host)
             WHERE id = @job_id
             RETURNING status
             """, connection, transaction);
@@ -357,11 +504,12 @@ internal sealed class CrawlPageStore(
         command.Parameters.AddWithValue("failed", outcome.Status == PageStatus.Failed ? 1 : 0);
         command.Parameters.AddWithValue("now", now);
         command.Parameters.Add(new NpgsqlParameter<string?>("job_failure", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = outcome.JobFailureReason });
+        command.Parameters.Add(new NpgsqlParameter<string?>("canonical_host", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = outcome.CanonicalHost });
         command.Parameters.AddWithValue("job_id", outcome.JobId);
 
         var status = (string?)await command.ExecuteScalarAsync(cancellationToken);
         return Enum.Parse<JobStatus>(status!);
     }
 
-    private sealed record LockedJob(JobStatus Status, int PagesTotal, int MaxPages);
+    private sealed record LockedJob(JobStatus Status, int PagesTotal, int MaxPages, int MaxDepth);
 }
