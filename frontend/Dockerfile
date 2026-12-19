@@ -18,7 +18,7 @@ ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 RUN npm run build
 
 # ---------- Runtime stage ----------
-FROM nginxinc/nginx-unprivileged:1.29-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS runtime
 
 # Upstream for /api/ requests and the DNS resolver used to resolve it at request time
 # (127.0.0.11 is Docker's embedded DNS; override e.g. with kube-dns in Kubernetes).
