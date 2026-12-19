@@ -22,6 +22,8 @@ interface StartCrawlFormProps {
   isPending: boolean
   /** Error from the last submission (server validation, rate limit, network…). */
   submitError: unknown
+  /** False when the server has no Renderer: the rendering options are replaced by a note. */
+  jsRenderingAvailable?: boolean
 }
 
 function serverFieldErrors(error: unknown): StartCrawlFieldErrors {
@@ -42,7 +44,12 @@ function unmappedServerErrors(error: unknown): string[] {
     .flatMap(([, messages]) => messages)
 }
 
-export function StartCrawlForm({ onSubmit, isPending, submitError }: StartCrawlFormProps) {
+export function StartCrawlForm({
+  onSubmit,
+  isPending,
+  submitError,
+  jsRenderingAvailable = true,
+}: StartCrawlFormProps) {
   const [values, setValues] = useState<StartCrawlFormValues>(DEFAULT_FORM_VALUES)
   const [clientErrors, setClientErrors] = useState<StartCrawlFieldErrors>({})
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -89,7 +96,7 @@ export function StartCrawlForm({ onSubmit, isPending, submitError }: StartCrawlF
     }
     setClientErrors({})
     setValues((previous) => ({ ...previous, url: result.data.url }))
-    onSubmit(result.data)
+    onSubmit(jsRenderingAvailable ? result.data : { ...result.data, renderMode: 'Never' })
   }
 
   return (
@@ -157,16 +164,26 @@ export function StartCrawlForm({ onSubmit, isPending, submitError }: StartCrawlF
           onChange={update('maxPages')}
           error={errorFor('maxPages')}
         />
-        <RenderModeField
-          ref={(element) => {
-            inputRefs.current.renderMode = element
-          }}
-          value={values.renderMode}
-          onChange={(renderMode) => {
-            setValues((previous) => ({ ...previous, renderMode }))
-          }}
-          error={errorFor('renderMode')}
-        />
+        {jsRenderingAvailable ? (
+          <RenderModeField
+            ref={(element) => {
+              inputRefs.current.renderMode = element
+            }}
+            value={values.renderMode}
+            onChange={(renderMode) => {
+              setValues((previous) => ({ ...previous, renderMode }))
+            }}
+            error={errorFor('renderMode')}
+          />
+        ) : (
+          <div className="field">
+            <span className="field__label">JavaScript rendering</span>
+            <p className="field__hint" role="note">
+              Not available on this server: the Renderer service is not running. Pages are crawled
+              as plain HTML, so links that only JavaScript creates are not found.
+            </p>
+          </div>
+        )}
       </details>
 
       {generalErrors.length > 0 && (

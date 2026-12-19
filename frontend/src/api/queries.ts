@@ -1,5 +1,5 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
-import { getJob, getJobTree, getPageLinks, listJobs } from './jobs'
+import { getCapabilities, getJob, getJobTree, getPageLinks, listJobs } from './jobs'
 
 export const HISTORY_PAGE_SIZE = 20
 
@@ -14,6 +14,14 @@ export const jobKeys = {
   pageLinks: (jobId: string, pageId: number) =>
     [...jobKeys.detail(jobId), 'pages', pageId, 'links'] as const,
 }
+
+export const capabilitiesQueryOptions = () =>
+  queryOptions({
+    queryKey: ['capabilities'] as const,
+    queryFn: ({ signal }) => getCapabilities(signal),
+    // A deployment's features do not change while the page is open.
+    staleTime: Infinity,
+  })
 
 export const jobQueryOptions = (jobId: string) =>
   queryOptions({

@@ -20,7 +20,7 @@ export function TreeSummary({ root }: { root: TreeNode }) {
         <dd>{formatInteger(stats.failed)}</dd>
       </div>
       <div className="stats__item">
-        <dt>Skipped (non-HTML)</dt>
+        <dt>Skipped</dt>
         <dd>{formatInteger(stats.skipped)}</dd>
       </div>
       {stats.rendered > 0 && (

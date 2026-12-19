@@ -61,4 +61,14 @@ public sealed class AngleSharpLinkExtractorTests
     {
         Assert.Null(extractor.Extract(html, new Uri("https://example.com/")).ClientRenderingSignal);
     }
+
+    [Fact]
+    public void Comment_markers_serialized_into_a_rendered_title_are_removed()
+    {
+        // What Blazor's live DOM looks like after serialization: the comment nodes became literal text.
+        var links = new AngleSharpLinkExtractor().Extract(
+            "<html><head><title>Archive: 2026<!--!--> · Morning Dew</title></head><body></body></html>", new Uri("https://example.com/"));
+
+        Assert.Equal("Archive: 2026 · Morning Dew", links.Title);
+    }
 }

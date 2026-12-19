@@ -10,7 +10,7 @@ namespace Crawler.Infrastructure.Html;
 /// Extracts hyperlinks with a spec-compliant HTML5 parser (tolerates broken markup) and flags documents that look
 /// like a client-side-rendered application shell, i.e. whose real content and links only exist after JavaScript runs.
 /// </summary>
-internal sealed class AngleSharpLinkExtractor : IHtmlLinkExtractor
+internal sealed partial class AngleSharpLinkExtractor : IHtmlLinkExtractor
 {
     private const int MaxTitleLength = 512;
 
@@ -89,7 +89,9 @@ internal sealed class AngleSharpLinkExtractor : IHtmlLinkExtractor
 
     private static string? ReadTitle(IHtmlDocument document)
     {
-        var title = document.Title?.Trim();
+        // <title> is raw text, so comment markers that a framework put into it in the live DOM (Blazor writes
+        // "<!--!-->") come back as literal text when a rendered page is serialized; they are never part of the title.
+        var title = document.Title is { } raw ? CommentMarkers().Replace(raw, string.Empty).Trim() : null;
         if (title is { Length: > MaxTitleLength })
         {
             title = title[..MaxTitleLength];
@@ -111,4 +113,7 @@ internal sealed class AngleSharpLinkExtractor : IHtmlLinkExtractor
 
     private static string Describe(IElement element) =>
         element.Id is { Length: > 0 } id ? $"#{id}" : element.LocalName;
+
+    [System.Text.RegularExpressions.GeneratedRegex("<!--.*?-->", System.Text.RegularExpressions.RegexOptions.Singleline)]
+    private static partial System.Text.RegularExpressions.Regex CommentMarkers();
 }

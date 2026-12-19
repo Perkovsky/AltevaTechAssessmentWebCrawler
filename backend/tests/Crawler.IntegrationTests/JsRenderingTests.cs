@@ -99,6 +99,16 @@ public sealed class JsRenderingTests(CrawlerSystemFixture system)
     }
 
     [Fact]
+    public async Task Capabilities_report_that_javascript_rendering_is_available()
+    {
+        using var client = system.CreateApiClient();
+
+        var body = await client.GetStringAsync("/api/capabilities", TestContext.Current.CancellationToken);
+
+        Assert.Equal("""{"jsRendering":true}""", body);
+    }
+
+    [Fact]
     public async Task Rejects_an_unknown_render_mode()
     {
         using var client = system.CreateApiClient();

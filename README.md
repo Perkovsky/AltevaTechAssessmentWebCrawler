@@ -7,7 +7,7 @@ Submit a URL, crawl it asynchronously, and explore the result as a tree of pages
 | **Backend** | .NET 10 (LTS) · ASP.NET Core Minimal APIs · EF Core 10 + Npgsql · RabbitMQ.Client 7 · Polly (via `Microsoft.Extensions.Http.Resilience`) · AngleSharp · Playwright (headless Chromium) · OpenTelemetry |
 | **Infrastructure** | PostgreSQL 18 · RabbitMQ 4.2 (quorum queues) · Docker Compose · Aspire Dashboard (OTLP) |
 | **Frontend** | React 19 · Vite 8 · TypeScript (strict) · React Router · TanStack Query · zod · Vitest |
-| **Quality** | 191 unit tests + 18 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML, SPA, redirect, encoding, robots.txt and depth-race fixtures) · 58 frontend tests · Playwright end-to-end tests against the full stack · GitHub Actions |
+| **Quality** | 198 unit tests + 19 integration tests (Testcontainers, real PostgreSQL/RabbitMQ, real Chromium, local HTML, SPA, redirect, encoding, robots.txt and depth-race fixtures) · 59 frontend tests · Playwright end-to-end tests against the full stack · GitHub Actions |
 
 > **Why .NET 10 instead of .NET 8:** the assignment names .NET 8. Support for .NET 8 ended on 10 Nov 2026, so a production service started today should use the current LTS, .NET 10. Nothing in the code depends on .NET 10–only features in a way that matters for the design: the C# features used are cosmetic, and `Guid.CreateVersion7` and `Base64Url` exist since .NET 9.
 
@@ -27,7 +27,7 @@ This starts the core stack: it crawls server-rendered HTML. **JavaScript renderi
 docker compose -f docker-compose.yml -f compose.rendering.yaml up --build
 ```
 
-Without the Renderer, `renderMode: Auto` behaves like `Never` and `Always` is rejected with a validation error.
+Without the Renderer, a job asked for `Auto` (or nothing) is stored and shown as `Never`, `Always` is rejected with a validation error, and the Start Crawl form replaces the rendering options with a note. The UI learns this from `GET /api/capabilities`.
 
 | What | URL |
 |---|---|
@@ -292,6 +292,7 @@ On `SIGTERM` the consumer cancels its subscription, so no new deliveries arrive.
 | `GET /api/jobs/{jobId}/pages/{pageId}/links` | the outgoing links of one page, loaded lazily by the UI |
 | `GET /api/jobs?limit=20&cursor=…` | history, most recent first, `{ items, nextCursor }` |
 | `POST /api/jobs/{jobId}/cancel` | `204`, or `409` if the job already finished |
+| `GET /api/capabilities` | `{ jsRendering }`: whether this deployment runs the Renderer, so the UI offers only what works |
 
 Errors are RFC 9457 `application/problem+json` and include a `traceId`. A database or broker outage returns `503` with `Retry-After`.
 

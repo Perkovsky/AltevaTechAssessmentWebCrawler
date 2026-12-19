@@ -1,4 +1,6 @@
+using Crawler.Application.Crawling;
 using Crawler.Application.Jobs;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Crawler.Api.Endpoints;
@@ -7,6 +9,9 @@ namespace Crawler.Api.Endpoints;
 public sealed record CreateJobRequest(string? Url, int? MaxDepth, int? MaxPages, string? RenderMode = null);
 
 public sealed record CreateJobResponse(Guid JobId);
+
+/// <param name="JsRendering">Whether this deployment can render pages in a headless browser (the Renderer runs).</param>
+public sealed record CapabilitiesResponse(bool JsRendering);
 
 internal static class JobEndpoints
 {
@@ -25,6 +30,13 @@ internal static class JobEndpoints
         jobs.MapGet("/{jobId:guid}/tree", GetTreeAsync).WithName("GetJobTree").WithSummary("Discovered pages as a tree, with Domain Link Ratio");
         jobs.MapGet("/{jobId:guid}/pages/{pageId:long}/links", GetPageLinksAsync).WithName("GetPageLinks").WithSummary("Outgoing links of a page");
         jobs.MapPost("/{jobId:guid}/cancel", CancelAsync).WithName("CancelJob").WithSummary("Cancel a pending or running job");
+
+        // Lets the UI offer only what this deployment can do (e.g. hide JavaScript rendering without a Renderer).
+        routes.MapGet("/api/capabilities", (IOptions<RenderingOptions> rendering) =>
+                TypedResults.Ok(new CapabilitiesResponse(rendering.Value.Enabled)))
+            .WithTags("Crawl jobs")
+            .WithName("GetCapabilities")
+            .WithSummary("Optional features available on this server");
 
         return routes;
     }

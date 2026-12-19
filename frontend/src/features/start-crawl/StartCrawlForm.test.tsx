@@ -122,6 +122,18 @@ describe('StartCrawlForm', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('replaces the rendering options with a note and sends Never when the server cannot render', async () => {
+    const { onSubmit, user, urlInput } = setup({ jsRenderingAvailable: false })
+    await user.click(screen.getByText('Advanced'))
+
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent('the Renderer service is not running')
+
+    await user.type(urlInput, 'example.com')
+    await user.click(screen.getByRole('button', { name: 'Start crawl' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ renderMode: 'Never' }))
+  })
+
   it('disables the submit button while pending', () => {
     setup({ isPending: true })
     expect(screen.getByRole('button', { name: 'Starting…' })).toBeDisabled()

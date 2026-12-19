@@ -27,6 +27,12 @@ export const FETCH_MODES = ['Static', 'Rendered'] as const
 export const fetchModeSchema = z.enum(FETCH_MODES)
 export type FetchMode = z.infer<typeof fetchModeSchema>
 
+/** Optional features of this deployment (e.g. JavaScript rendering needs the Renderer service). */
+export const capabilitiesSchema = z.object({
+  jsRendering: z.boolean(),
+})
+export type Capabilities = z.infer<typeof capabilitiesSchema>
+
 export const startCrawlResponseSchema = z.object({
   jobId: z.string().min(1),
 })

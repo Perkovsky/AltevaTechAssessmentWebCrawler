@@ -68,11 +68,16 @@ public sealed class CreateCrawlJobHandler(
         return CreateCrawlJobResult.Created(job.Id);
     }
 
+    /// <summary>
+    /// The job stores the mode it will really run with: without a renderer, <c>Auto</c> (also the default) is
+    /// <c>Never</c>, so the job does not claim a capability the server does not have. <c>Always</c> is rejected.
+    /// </summary>
     private RenderMode ValidateRenderMode(string? value, Dictionary<string, string[]> errors)
     {
+        var defaultMode = rendering.Value.Enabled ? RenderMode.Auto : RenderMode.Never;
         if (string.IsNullOrWhiteSpace(value))
         {
-            return RenderMode.Auto;
+            return defaultMode;
         }
 
         if (!Enum.TryParse<RenderMode>(value, ignoreCase: true, out var mode) || !Enum.IsDefined(mode))
@@ -86,7 +91,7 @@ public sealed class CreateCrawlJobHandler(
             errors["renderMode"] = ["JavaScript rendering is not available on this server."];
         }
 
-        return mode;
+        return mode == RenderMode.Auto ? defaultMode : mode;
     }
 
     private Uri? ValidateUrl(string? url, Dictionary<string, string[]> errors)

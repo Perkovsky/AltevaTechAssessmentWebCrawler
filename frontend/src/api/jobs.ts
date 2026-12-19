@@ -1,10 +1,12 @@
 import { requestJson, requestVoid } from './client'
 import {
+  capabilitiesSchema,
   jobListSchema,
   jobSchema,
   jobTreeSchema,
   pageLinksSchema,
   startCrawlResponseSchema,
+  type Capabilities,
   type Job,
   type JobList,
   type JobTree,
@@ -25,6 +27,10 @@ const enc = encodeURIComponent
 
 export function startCrawl(request: StartCrawlRequest): Promise<StartCrawlResponse> {
   return requestJson('/api/jobs', startCrawlResponseSchema, { method: 'POST', body: request })
+}
+
+export function getCapabilities(signal?: AbortSignal): Promise<Capabilities> {
+  return requestJson('/api/capabilities', capabilitiesSchema, { signal })
 }
 
 export function getJob(jobId: string, signal?: AbortSignal): Promise<Job> {
