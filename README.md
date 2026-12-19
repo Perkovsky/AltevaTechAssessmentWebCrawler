@@ -317,6 +317,8 @@ Errors are RFC 9457 `application/problem+json` and include a `traceId`. A databa
 
 ## Priorities, trade-offs and what's next
 
+A one-page version of this section, with the key decisions, is in [SUMMARY.md](SUMMARY.md).
+
 ### What I built first, and why
 
 1. **Domain rules with unit tests:** URL normalization, ratio, crawl scope. They carry the largest share of the grade (correctness and edge cases) and everything else depends on them.
@@ -327,13 +329,31 @@ Errors are RFC 9457 `application/problem+json` and include a `traceId`. A databa
 
 ### What I added after the core, and why
 
-**JavaScript rendering (the Renderer service).** The assignment does not ask for it. It came out of testing on real sites. A Blazor WebAssembly blog finished as "Completed, 1 page, 0 links", which is correct by the rules but useless: its server HTML is an empty app shell, and many modern sites are built that way. I added it only once the required scope was complete and tested, under three constraints:
+Everything below came **after** the required scope was complete and tested. It is listed here, apart from the core, so it is clear what was asked for and what is extra. Each item has its own tests and reuses the existing write path and messaging instead of adding a new one.
+
+**JavaScript rendering (the Renderer service).** The assignment does not ask for it. It came out of testing on real sites. A Blazor WebAssembly blog finished as "Completed, 1 page, 0 links", which is correct by the rules but useless: its server HTML is an empty app shell, and many modern sites are built that way. I added it under three constraints:
 
 * **No change to the core contract.** Rendering reuses the same message schema, idempotent write path, outbox, retry tiers and DLQ through its own pipeline. The Worker's fast path is unchanged for server-rendered sites, and `renderMode: Never` gives exactly the original behaviour.
 * **Cost only where needed.** In `Auto` mode, a page goes to the browser only when its HTML looks like an app shell. A browser is ~50× more expensive per page than an HTTP fetch, so it is a separate service that scales and is resource-limited on its own.
 * **No new attack surface.** A browser runs untrusted JavaScript, so all of its traffic goes through the same SSRF policy as the Worker. It goes through an in-process egress proxy and is not just checked at the start URL.
 
 It also shows the extensibility of the design: a new way of fetching pages was a new consumer plus one port (`IPageRenderer`), with no change to the data model beyond four additive columns (`render_mode` and `js_rendering_detected` on jobs, `fetch_mode` and `render_requested_at` on pages).
+
+**Edge cases from a review of the crawler's weak points.** I went through where "correct by the rules" still gives a wrong result on real sites, and checked each case against a live site or a test that reproduces it:
+
+* **A start URL that redirects to another host.** `python.org` redirects to `www.python.org`. By the literal rule every link on the site was then external, and the crawl stopped after one page. The host the start URL redirects to is now the job's `canonicalHost` and counts as internal; the UI shows it.
+  * A page that redirects off-site is `Skipped`, not analysed as if it were part of the site.
+  * A page that redirects within the site is recorded under its final URL. If that URL is already in the job, the page is not processed twice.
+* **Shortest depth under parallel processing.** Pages are processed in parallel, so a page could be found first through a longer path and keep the larger depth, and then its links were not followed. The depth decision moved into the write transaction: it uses the page's current depth, lowers it when a shorter path appears, and re-expands pages that were already processed. An integration test reproduces the race with a deliberately slow page.
+* **Character encoding.** A page that declares its charset only in `<meta charset>`, e.g. `windows-1251`, was decoded as UTF-8 and got a garbled title. Encoding is now detected the way browsers do it.
+* **Retries in the Renderer.** The browser has no HTTP retry policy of its own, so a single timeout failed a page that the Worker would have retried. Transient render failures now go through the existing message retry tiers.
+* **robots.txt.** It was first on the "cut" list. It is the first question about any crawler, and a minimal RFC 9309 implementation turned out to be small and isolated in the Worker (`Allow`/`Disallow`, no `Crawl-delay`).
+
+**Making the result easy to review and to keep green.**
+
+* **A fast default stack.** The Renderer moved to `compose.rendering.yaml`, so `docker compose up` does not build Chromium. [Reviewing in 10 minutes](#reviewing-in-10-minutes) gives a short path through the system.
+* **End-to-end tests.** Playwright drives the UI against the full stack crawling a fixture site: Start Crawl → progress → tree → History. CI builds every image and runs these tests.
+* **Dependabot** is limited to grouped minor and patch updates; major upgrades are deliberate.
 
 ### What I cut, and why
 
