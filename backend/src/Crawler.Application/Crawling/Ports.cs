@@ -1,0 +1,133 @@
+using Crawler.Domain.Jobs;
+using Crawler.Domain.Links;
+using Crawler.Domain.Pages;
+
+namespace Crawler.Application.Crawling;
+
+public enum FetchOutcome
+{
+    Html,
+    NonHtml,
+    HttpError,
+    NetworkError,
+    Blocked,
+}
+
+public sealed record FetchResult(FetchOutcome Outcome, Uri FinalUrl, int? StatusCode, string? ContentType, string? Html, string? Error);
+
+/// <summary>Fetches a page's server HTML over HTTP. Transient HTTP failures are retried inside the implementation.</summary>
+public interface IPageFetcher
+{
+    Task<FetchResult> FetchAsync(Uri url, CancellationToken cancellationToken);
+}
+
+/// <summary>Loads a page in a headless browser, runs its JavaScript and returns the resulting DOM as HTML.</summary>
+public interface IPageRenderer
+{
+    /// <param name="jobId">Pages of the same job may share downloaded sub-resources (scripts, styles, data).</param>
+    Task<FetchResult> RenderAsync(Uri url, Guid jobId, CancellationToken cancellationToken);
+}
+
+/// <param name="ClientRenderingSignal">Why the document looks like a client-side-rendered app shell, or null.</param>
+public sealed record HtmlLinks(Uri BaseUri, string? Title, IReadOnlyList<string> Hrefs, string? ClientRenderingSignal = null);
+
+public interface IHtmlLinkExtractor
+{
+    HtmlLinks Extract(string html, Uri documentUrl);
+}
+
+public sealed record PageWorkItem(
+    Guid JobId,
+    long PageId,
+    string Url,
+    int Depth,
+    PageStatus PageStatus,
+    JobStatus JobStatus,
+    string RootHost,
+    int MaxDepth,
+    RenderMode RenderMode = RenderMode.Never,
+    bool JsRenderingDetected = false,
+    bool RenderRequested = false);
+
+public sealed record PageOutcome(
+    Guid JobId,
+    long PageId,
+    PageStatus Status,
+    int? HttpStatus,
+    string? ContentType,
+    string? Title,
+    string? Error,
+    IReadOnlyList<DiscoveredLink> Links,
+    int InternalLinks,
+    double DomainLinkRatio,
+    IReadOnlyList<Uri> ChildUrls,
+    int ChildDepth,
+    string? JobFailureReason,
+    FetchMode FetchMode = FetchMode.Static)
+{
+    public static PageOutcome Failure(
+        PageWorkItem item, PageStatus status, int? httpStatus, string? contentType, string error, string? jobFailureReason, FetchMode fetchMode = FetchMode.Static) =>
+        new(item.JobId, item.PageId, status, httpStatus, contentType, null, error, [], 0, 0d, [], item.Depth + 1, jobFailureReason, fetchMode);
+}
+
+public enum PageCompletionStatus
+{
+    /// <summary>The outcome was recorded and children scheduled.</summary>
+    Applied,
+
+    /// <summary>The page was already processed (duplicate delivery); nothing changed.</summary>
+    AlreadyProcessed,
+
+    /// <summary>The job is already terminal (e.g. canceled); nothing changed.</summary>
+    JobFinished,
+
+    /// <summary>The page no longer exists.</summary>
+    NotFound,
+
+    /// <summary>The page was handed over to the headless-browser renderer.</summary>
+    RenderingRequested,
+}
+
+public sealed record PageCompletion(PageCompletionStatus Status, int PagesScheduled, JobStatus JobStatus);
+
+/// <summary>Write side used by Worker and Renderer. Every method is idempotent under redelivery.</summary>
+public interface ICrawlPageStore
+{
+    Task<PageWorkItem?> GetWorkItemAsync(Guid jobId, long pageId, CancellationToken cancellationToken);
+
+    Task MarkJobRunningAsync(Guid jobId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// In one transaction: records the page outcome (only if still Pending, and for a plain fetch only if the page was
+    /// not handed to the renderer), stores its edges, schedules unseen child pages within the job's page budget
+    /// (enqueuing their messages in the outbox), updates job counters and completes/fails the job when appropriate.
+    /// </summary>
+    Task<PageCompletion> CompletePageAsync(PageOutcome outcome, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// In one transaction: marks a Pending page as handed to the renderer (once) and enqueues its render message.
+    /// <paramref name="markJobAsClientRendered"/> remembers the decision for the job's remaining pages.
+    /// </summary>
+    Task<PageCompletion> RequestRenderingAsync(Guid jobId, long pageId, bool markJobAsClientRendered, CancellationToken cancellationToken);
+
+    /// <summary>Fails Running jobs that made no progress within <paramref name="stallTimeout"/>.</summary>
+    Task<int> FailStalledJobsAsync(TimeSpan stallTimeout, CancellationToken cancellationToken);
+}
+
+/// <summary>Thrown for messages that can never succeed (malformed, referencing missing data). Routed to the DLQ.</summary>
+public sealed class PoisonMessageException : Exception
+{
+    public PoisonMessageException()
+    {
+    }
+
+    public PoisonMessageException(string message)
+        : base(message)
+    {
+    }
+
+    public PoisonMessageException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}

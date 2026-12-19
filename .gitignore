@@ -1,0 +1,17 @@
+# .NET
+bin/
+obj/
+TestResults/
+*.user
+.vs/
+.idea/
+
+# Node
+node_modules/
+dist/
+coverage/
+*.local
+
+# Env & OS
+.env
+.DS_Store

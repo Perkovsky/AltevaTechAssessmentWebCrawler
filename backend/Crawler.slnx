@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Crawler.Api/Crawler.Api.csproj" />
+    <Project Path="src/Crawler.Application/Crawler.Application.csproj" />
+    <Project Path="src/Crawler.Domain/Crawler.Domain.csproj" />
+    <Project Path="src/Crawler.Infrastructure/Crawler.Infrastructure.csproj" />
+    <Project Path="src/Crawler.ServiceDefaults/Crawler.ServiceDefaults.csproj" />
+    <Project Path="src/Crawler.Renderer/Crawler.Renderer.csproj" />
+    <Project Path="src/Crawler.Worker/Crawler.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Crawler.IntegrationTests/Crawler.IntegrationTests.csproj" />
+    <Project Path="tests/Crawler.UnitTests/Crawler.UnitTests.csproj" />
+  </Folder>
+</Solution>

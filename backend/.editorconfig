@@ -1,0 +1,33 @@
+root = true
+
+[*]
+indent_style = space
+indent_size = 4
+end_of_line = lf
+insert_final_newline = true
+charset = utf-8
+trim_trailing_whitespace = true
+
+[*.{json,yml,yaml,props,csproj,slnx,xml}]
+indent_size = 2
+
+[*.cs]
+csharp_style_namespace_declarations = file_scoped:warning
+csharp_using_directive_placement = outside_namespace:warning
+dotnet_sort_system_directives_first = true
+csharp_style_var_for_built_in_types = true:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_prefer_braces = when_multiline:suggestion
+# Async suffix is not used for ASP.NET endpoint handlers; CA1707 conflicts with test naming.
+dotnet_diagnostic.CA1707.severity = none
+# Logging via source-generated LoggerMessage is enforced where hot; allow simple calls elsewhere.
+dotnet_diagnostic.CA1848.severity = none
+dotnet_diagnostic.CA1873.severity = none
+# ConfigureAwait is not needed in ASP.NET Core / generic host apps.
+dotnet_diagnostic.CA2007.severity = none
+# Internal classes instantiated via DI look "unused" to the analyzer.
+dotnet_diagnostic.CA1812.severity = none
+dotnet_diagnostic.CA1515.severity = none
+# Generated EF migrations.
+[**/Migrations/*.cs]
+generated_code = true

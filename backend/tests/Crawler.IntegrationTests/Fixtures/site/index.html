@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Fixture Home</title></head>
+<body>
+  <a id="top"></a>
+  <nav>
+    <a href="about.html">About (relative)</a>
+    <a href="/blog/">Blog (root-relative, directory)</a>
+    <a href="about.html#team">About again, with a fragment (duplicate)</a>
+    <a href="#top">Back to top (self link)</a>
+    <a href="mailto:hello@example.org">Mail (ignored)</a>
+    <a href="tel:+15551234">Phone (ignored)</a>
+    <a href="javascript:void(0)">Script (ignored)</a>
+    <a href="https://external.example.org/page">External</a>
+    <a href="docs/manual.pdf">Manual (internal, not crawled: binary)</a>
+    <a href="missing.html">Broken link (404)</a>
+    <a href="api/data">JSON endpoint (not HTML)</a>
+  </nav>
+</body>
+</html>

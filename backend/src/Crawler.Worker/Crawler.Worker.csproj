@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="..\Crawler.Infrastructure\Crawler.Infrastructure.csproj" />
+    <ProjectReference Include="..\Crawler.ServiceDefaults\Crawler.ServiceDefaults.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Crawler.IntegrationTests" />
+    <InternalsVisibleTo Include="Crawler.UnitTests" />
+  </ItemGroup>
+</Project>
