@@ -36,7 +36,7 @@ jobs:
       - run: pwsh src/Crawler.Renderer/bin/Release/net10.0/playwright.ps1 install --with-deps --only-shell chromium
       # Integration tests start PostgreSQL and RabbitMQ with Testcontainers (Docker is available on the runner)
       # and render JavaScript fixture pages in the browser installed above.
-      - run: dotnet test --solution Crawler.slnx -c Release --no-build --report-trx --results-directory TestResults
+      - run: dotnet test --solution Crawler.slnx -c Release --no-build --report-xunit-trx --results-directory TestResults
       - uses: actions/upload-artifact@v4
         if: always()
         with:
